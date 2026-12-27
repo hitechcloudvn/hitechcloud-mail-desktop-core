@@ -109,6 +109,11 @@ URL_RULES = [
     (r"https?://nimbra\.me/downloads?\b/?", RELEASES + "/latest"),
     (r"\[Discord\]\(https?://nimbra\.me/discord/?\)", f"[HiTechCloud Support]({SUPPORT})"),
     (r"https?://nimbra\.me/discord\b/?", SUPPORT),
+    # App passwords: each provider's own help page.
+    (r"https?://nimbra\.me/help/app-passwords#gmail", "https://support.google.com/accounts/answer/185833"),
+    (r"https?://nimbra\.me/help/app-passwords#yahoo", "https://help.yahoo.com/kb/SLN15241.html"),
+    (r"https?://nimbra\.me/help/app-passwords#aol", "https://help.aol.com/articles/Create-and-manage-app-password"),
+    (r"https?://nimbra\.me/help/app-passwords#icloud", "https://support.apple.com/102654"),
     (r"https?://nimbra\.me/help\b[\w/.#?=-]*", SUPPORT),
     (r"https?://nimbra\.me/privacy\b/?", PRIVACY),
     (r"https?://nimbra\.me/terms\b/?", TERMS),
@@ -132,6 +137,7 @@ URL_RULES = [
     (r"\bmsauth\.me\.nimbra\.", "msauth." + BUNDLE + "."),
     (r"\bme\.nimbra\.ios\b", BUNDLE),
     (r"\bme\.nimbra\b", BUNDLE),
+    (r"\b([\w.+-]+)@riangle\.com\b", r"\1@example.com"),
     (r"\briangle\.com\b", "hitechcloud.vn"),
     (r"\bcom\.riangle\b", "vn.hitechcloud"),
     (r"\bcom/riangle\b", "vn/hitechcloud"),
@@ -407,8 +413,7 @@ def new_path(rel: str) -> str:
 def rename_paths(check: bool) -> list:
     moves = []
     for rel in tracked_files():
-        if kept(rel):
-            continue
+        # Kept files keep their contents, but move with a renamed folder.
         dest = new_path(rel)
         if dest != rel:
             moves.append((rel, dest))
@@ -421,7 +426,7 @@ def rename_paths(check: bool) -> list:
     for dirpath, dirnames, filenames in os.walk(ROOT, topdown=False):
         if "/.git" in dirpath or dirpath.endswith("/.git"):
             continue
-        if not dirnames and not filenames and Path(dirpath) != ROOT:
+        if Path(dirpath) != ROOT and not os.listdir(dirpath):
             try:
                 os.rmdir(dirpath)
             except OSError:
