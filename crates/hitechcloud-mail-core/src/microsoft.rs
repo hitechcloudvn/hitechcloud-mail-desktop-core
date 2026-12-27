@@ -91,6 +91,8 @@ pub struct Config {
     push: bool,
     /// The sign-in page also asks for `SEND_SCOPE` (`with_send`).
     send: bool,
+    /// Signs in through HiTechCloud ID (`hitechcloud_id`): no client of Microsoft's in the app.
+    broker: bool,
 }
 
 impl Config {
@@ -104,7 +106,27 @@ impl Config {
     /// Reads the app's client id from `HITECHCLOUD_MAIL_MICROSOFT_CLIENT_ID` (the environment, then
     /// `~/.config/hitechcloud-mail/oauth.env`). `None` when it is not there or not a GUID.
     pub fn load() -> Option<Self> {
-        Self::new(&oauth_setting("HITECHCLOUD_MAIL_MICROSOFT_CLIENT_ID")?)
+        match oauth_setting("HITECHCLOUD_MAIL_MICROSOFT_CLIENT_ID") {
+            Some(client_id) => Self::new(&client_id),
+            // No client of Microsoft's of its own: Outlook through HiTechCloud ID.
+            None => Some(Self::hitechcloud_id()),
+        }
+    }
+
+    /// Outlook through HiTechCloud ID (`hitechcloud_id`): the sign-in goes to HiTechCloud's
+    /// identity service, which holds Microsoft's and hands out short-lived tokens.
+    pub fn hitechcloud_id() -> Self {
+        Self {
+            client_id: crate::hitechcloud_id::CLIENT_ID.to_string(),
+            push: false,
+            send: false,
+            broker: true,
+        }
+    }
+
+    /// Whether the sign-in goes through HiTechCloud ID.
+    pub fn is_hitechcloud_id(&self) -> bool {
+        self.broker
     }
 
     pub fn new(client_id: &str) -> Option<Self> {
@@ -119,6 +141,7 @@ impl Config {
             client_id: client_id.to_ascii_lowercase(),
             push: false,
             send: false,
+            broker: false,
         })
     }
 
@@ -301,6 +324,10 @@ fn token_request_with(
     refused: fn(u16, &str) -> anyhow::Error,
     timeout: Duration,
 ) -> Result<TokenResponse> {
+    let field = |name: &str| form.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
+    if let Some(link) = field("refresh_token").filter(|v| crate::hitechcloud_id::is_link(v)) {
+        return broker_token(link, field("scope").unwrap_or(SCOPE), timeout);
+    }
     let request = crate::http::agent().post(TOKEN_URL).timeout(timeout);
     match request.send_form(form) {
         Ok(response) => {
@@ -314,6 +341,25 @@ fn token_request_with(
         }
         Err(_) => Err(Offline.into()),
     }
+}
+
+/// A renewal through HiTechCloud ID (`hitechcloud_id`): IMAP and SMTP (`SCOPE`) and the
+/// Graph profile (`GRAPH_SCOPE`) are handed out there; Graph mail (push, sending) is not, so
+/// it is `NeedsConsent` and the mail goes over IMAP and SMTP. The sign-in to save from now
+/// on comes back as `refresh_token`.
+fn broker_token(link: &str, scope: &str, timeout: Duration) -> Result<TokenResponse> {
+    let resource = match scope {
+        SCOPE => None,
+        GRAPH_SCOPE => Some("graph"),
+        _ => return Err(NeedsConsent.into()),
+    };
+    let access = crate::hitechcloud_id::renew(link, resource, timeout)?;
+    Ok(TokenResponse {
+        access_token: access.access_token,
+        expires_in: access.expires_in,
+        refresh_token: Some(access.link.seal()),
+        id_token: None,
+    })
 }
 
 /// Who signed in, from the ID token (`identity_from_id_token`).
@@ -476,7 +522,16 @@ impl Tokens {
                     crate::http::within(self.deadline, HTTP_TIMEOUT)?,
                 )
             },
-        )?;
+        )
+        .inspect_err(|error| {
+            // HiTechCloud ID turned its sign-in over before failing: the old one is spent, so
+            // the new one is kept all the same.
+            if let Some(next) = crate::hitechcloud_id::pending_link(error)
+                && !error.is::<SignedOut>()
+            {
+                self.keep(refresh, &next);
+            }
+        })?;
         if let Some(changed) = changed {
             *refresh = changed;
         }
@@ -491,6 +546,18 @@ impl Tokens {
             eprintln!("hitechcloud-mail: could not save the renewed Microsoft sign-in");
         }
         Ok(reply)
+    }
+
+    /// Keeps the sign-in `next` in `refresh` and in the Keychain (unless the account was
+    /// removed meanwhile).
+    fn keep(&self, refresh: &mut String, next: &str) {
+        next.clone_into(refresh);
+        if !self.account.is_empty()
+            && !matches!(stored_refresh_token(&self.account), Ok(None))
+            && store_refresh_token(&self.account, next).is_err()
+        {
+            eprintln!("hitechcloud-mail: could not save the renewed HiTechCloud ID sign-in");
+        }
     }
 
     fn remember(&self, access_token: &str, expires_in: u64) {
@@ -731,6 +798,9 @@ pub struct Authorization {
     redirect_uri: String,
     verifier: String,
     state: String,
+    /// The whole address the browser came back to (`finish`), which names the mailbox of a
+    /// sign-in through HiTechCloud ID.
+    callback: Option<String>,
 }
 
 /// A sign-in in progress: the browser has been pointed at Microsoft, and the listeners wait
@@ -752,12 +822,23 @@ impl Authorization {
     ) -> Result<(Self, String)> {
         let verifier = random_token()?;
         let state = random_token()?;
-        let url = authorize_url(config, redirect_uri, &verifier, &state, hint)?;
+        let url = if config.broker {
+            crate::hitechcloud_id::authorize_url(
+                crate::hitechcloud_id::Provider::Microsoft,
+                redirect_uri,
+                &verifier,
+                &state,
+                hint,
+            )?
+        } else {
+            authorize_url(config, redirect_uri, &verifier, &state, hint)?
+        };
         Ok((
             Self {
                 redirect_uri: redirect_uri.to_string(),
                 verifier,
                 state,
+                callback: None,
             },
             url,
         ))
@@ -765,14 +846,37 @@ impl Authorization {
 
     /// The address the browser came back to (`callback`) is read for its code, which is
     /// exchanged as `exchange` does. Blocking.
-    pub fn finish(self, config: &Config, callback: &str) -> Result<(SignedIn, Tokens)> {
+    pub fn finish(mut self, config: &Config, callback: &str) -> Result<(SignedIn, Tokens)> {
         let code = crate::oauth::code(&self.redirect_uri, callback, &self.state, "Microsoft")?;
+        self.callback = Some(callback.to_string());
         self.exchange(config, &code)
     }
 
     /// Exchanges the code. Returns who signed in and its sign-in, which is not saved
     /// anywhere yet (see `Tokens::saved_as`). Blocking.
     pub fn exchange(self, config: &Config, code: &str) -> Result<(SignedIn, Tokens)> {
+        if config.broker {
+            let access = crate::hitechcloud_id::exchange(
+                crate::hitechcloud_id::Provider::Microsoft,
+                code,
+                &self.verifier,
+                &self.redirect_uri,
+                self.callback.as_deref(),
+                None,
+            )?;
+            // HiTechCloud ID checked the address with Microsoft: it signs in to the servers
+            // as itself.
+            let email = access.link.email.clone();
+            let tokens = Tokens::new(config.clone(), access.link.seal(), String::new());
+            tokens.remember(&access.access_token, access.expires_in);
+            return Ok((
+                SignedIn {
+                    username: email.clone(),
+                    email,
+                },
+                tokens,
+            ));
+        }
         let reply = token_request(
             &[
                 ("client_id", &config.client_id),
@@ -821,8 +925,14 @@ impl SignIn {
         for listener in &listeners {
             listener.set_nonblocking(true)?;
         }
-        // The app's registration has `http://localhost`, which takes any port.
-        let redirect_uri = format!("http://localhost:{}", listeners[0].local_addr()?.port());
+        // The app's registration has `http://localhost`, which takes any port. HiTechCloud ID
+        // takes the loopback address itself (RFC 8252), never the name.
+        let port = listeners[0].local_addr()?.port();
+        let redirect_uri = if config.broker {
+            format!("http://127.0.0.1:{port}")
+        } else {
+            format!("http://localhost:{port}")
+        };
         let (authorization, url) = Authorization::start(config, &redirect_uri, hint)?;
         Ok((
             Self {

@@ -127,6 +127,8 @@ pub struct Config {
     /// The sign-in also asks for the account's address (`EMAIL_SCOPE`), which push needs.
     /// Off unless the app asks (`with_push`): the Mac app asks for what it always has.
     push: bool,
+    /// Signs in through HiTechCloud ID (`hitechcloud_id`): no client of Google's in the app.
+    broker: bool,
 }
 
 impl Config {
@@ -134,13 +136,35 @@ impl Config {
     /// `~/.config/hitechcloud-mail/oauth.env`. Returns `None` when it is not configured. This is the
     /// desktop client, which has a secret.
     pub fn load() -> Option<Self> {
-        let client_id = oauth_setting("HITECHCLOUD_MAIL_GOOGLE_CLIENT_ID")?;
-        let client_secret = oauth_setting("HITECHCLOUD_MAIL_GOOGLE_CLIENT_SECRET")?;
+        let (Some(client_id), Some(client_secret)) = (
+            oauth_setting("HITECHCLOUD_MAIL_GOOGLE_CLIENT_ID"),
+            oauth_setting("HITECHCLOUD_MAIL_GOOGLE_CLIENT_SECRET"),
+        ) else {
+            // No client of Google's of its own: Gmail through HiTechCloud ID.
+            return Some(Self::hitechcloud_id());
+        };
         Some(Self {
             client_id,
             client_secret: Some(client_secret),
             push: false,
+            broker: false,
         })
+    }
+
+    /// Gmail through HiTechCloud ID (`hitechcloud_id`): the sign-in goes to HiTechCloud's
+    /// identity service, which holds Google's and hands out short-lived tokens.
+    pub fn hitechcloud_id() -> Self {
+        Self {
+            client_id: crate::hitechcloud_id::CLIENT_ID.to_string(),
+            client_secret: None,
+            push: false,
+            broker: true,
+        }
+    }
+
+    /// Whether the sign-in goes through HiTechCloud ID.
+    pub fn is_hitechcloud_id(&self) -> bool {
+        self.broker
     }
 
     /// The client the app was given: an iOS client passes no secret. `None` when the id is
@@ -157,6 +181,7 @@ impl Config {
                 .filter(|secret| !secret.is_empty())
                 .map(String::from),
             push: false,
+            broker: false,
         })
     }
 
@@ -286,6 +311,20 @@ struct TokenResponse {
 }
 
 fn token_request(form: &[(&str, &str)], timeout: Duration) -> Result<TokenResponse> {
+    // A sign-in through HiTechCloud ID: HiTechCloud's identity service renews it, and hands
+    // back the sign-in to save from now on as `refresh_token`.
+    if let Some((_, link)) = form
+        .iter()
+        .find(|(k, v)| *k == "refresh_token" && crate::hitechcloud_id::is_link(v))
+    {
+        let access = crate::hitechcloud_id::renew(link, None, timeout)?;
+        return Ok(TokenResponse {
+            access_token: access.access_token,
+            expires_in: access.expires_in,
+            refresh_token: Some(access.link.seal()),
+            scope: access.scope,
+        });
+    }
     match http().post(TOKEN_URL).timeout(timeout).send_form(form) {
         Ok(response) => response.into_json().context("reading Google's token reply"),
         Err(crate::http::Error::Status(code, response)) => {
@@ -325,6 +364,9 @@ pub struct Authorization {
     state: String,
     /// The address it has to be, when it is a sign-in to an account HiTechCloud Mail already has.
     expected: Option<String>,
+    /// The whole address the browser came back to (`finish`), which names the mailbox of a
+    /// sign-in through HiTechCloud ID.
+    callback: Option<String>,
 }
 
 /// A sign-in in progress: the browser has been pointed at `url` and we are waiting for
@@ -348,6 +390,25 @@ impl Authorization {
         let redirect_uri = redirect_uri.to_string();
         let verifier = random_token()?;
         let state = random_token()?;
+        if config.broker {
+            let url = crate::hitechcloud_id::authorize_url(
+                crate::hitechcloud_id::Provider::Google,
+                &redirect_uri,
+                &verifier,
+                &state,
+                expected,
+            )?;
+            return Ok((
+                Self {
+                    redirect_uri,
+                    verifier,
+                    state,
+                    expected: expected.map(String::from),
+                    callback: None,
+                },
+                url,
+            ));
+        }
         let mut url = url::Url::parse_with_params(
             AUTH_URL,
             &[
@@ -372,6 +433,7 @@ impl Authorization {
                 verifier,
                 state,
                 expected: expected.map(String::from),
+                callback: None,
             },
             url.into(),
         ))
@@ -379,13 +441,29 @@ impl Authorization {
 
     /// The address the browser came back to (`callback`) is read for its code, which is
     /// exchanged as `exchange` does. Blocking.
-    pub fn finish(self, config: &Config, account: &str, callback: &str) -> Result<Client> {
+    pub fn finish(mut self, config: &Config, account: &str, callback: &str) -> Result<Client> {
         let code = crate::oauth::code(&self.redirect_uri, callback, &self.state, "Google")?;
+        self.callback = Some(callback.to_string());
         self.exchange(config, account, &code)
     }
 
     /// Exchanges the code and stores the refresh token in the keychain. Blocking.
     pub fn exchange(self, config: &Config, account: &str, code: &str) -> Result<Client> {
+        if config.broker {
+            let access = crate::hitechcloud_id::exchange(
+                crate::hitechcloud_id::Provider::Google,
+                code,
+                &self.verifier,
+                &self.redirect_uri,
+                self.callback.as_deref(),
+                self.expected.as_deref(),
+            )?;
+            let sealed = access.link.seal();
+            let client = Client::new(config.clone(), sealed.clone(), account.to_string());
+            client.remember(access.access_token, access.expires_in, access.scope);
+            store_refresh_token(account, &sealed)?;
+            return Ok(client);
+        }
         let mut form = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -810,6 +888,12 @@ impl Client {
             },
         )
         .map_err(|e| {
+            // HiTechCloud ID turned its sign-in over before failing: the old one is spent.
+            if let Some(next) = crate::hitechcloud_id::pending_link(&e)
+                && !e.is::<SignedOut>()
+            {
+                self.keep_link(&mut refresh, next);
+            }
             if e.is::<SignedOut>() {
                 self.signed_out()
             } else {
@@ -819,8 +903,27 @@ impl Client {
         if let Some(changed) = changed {
             *refresh = changed;
         }
+        // A sign-in through HiTechCloud ID is turned over on each renewal: the new one is saved.
+        if let Some(next) = tokens.refresh_token.clone()
+            && crate::hitechcloud_id::is_link(&next)
+            && next != *refresh
+        {
+            self.keep_link(&mut refresh, next);
+        }
         self.remember(tokens.access_token.clone(), tokens.expires_in, tokens.scope);
         Ok(tokens.access_token)
+    }
+
+    /// Keeps the HiTechCloud ID sign-in `next` in memory and in the keychain (unless the
+    /// account was removed meanwhile).
+    fn keep_link(&self, refresh: &mut String, next: String) {
+        refresh.clone_from(&next);
+        if !self.account.is_empty()
+            && !matches!(stored_refresh_token(&self.account), Ok(None))
+            && store_refresh_token(&self.account, &next).is_err()
+        {
+            eprintln!("hitechcloud-mail: could not save the renewed HiTechCloud ID sign-in");
+        }
     }
 
     /// Whether the sign-in may prove the account's address to the push server: `NeedsSignIn`
@@ -847,6 +950,11 @@ impl Client {
     pub(crate) fn push_token(&self) -> Result<String> {
         self.check_push()?;
         let refresh = self.refresh_token.lock().unwrap().clone();
+        // Through HiTechCloud ID there is no refresh token of Google's to narrow: the
+        // sign-in's own token, as when Google refuses the narrower one.
+        if crate::hitechcloud_id::is_link(&refresh) {
+            return self.access_token();
+        }
         let mut form = vec![
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh.as_str()),
@@ -5884,6 +5992,7 @@ mod tests {
         // No token and no server: any request would fail.
         let config = Config {
             push: false,
+            broker: false,
             client_id: "id.apps.googleusercontent.com".into(),
             client_secret: None,
         };
@@ -7256,6 +7365,7 @@ mod tests {
     fn sign_in_url_has_pkce_and_loopback_redirect() {
         let config = Config {
             push: false,
+            broker: false,
             client_id: "id.apps.googleusercontent.com".into(),
             client_secret: Some("secret".into()),
         };
@@ -7292,6 +7402,7 @@ mod tests {
     fn redirect_with_wrong_state_is_ignored() {
         let config = Config {
             push: false,
+            broker: false,
             client_id: "id".into(),
             client_secret: Some("secret".into()),
         };

@@ -69,6 +69,7 @@ pub mod dns;
 pub mod fetching;
 pub mod filters;
 pub mod gmail;
+pub mod hitechcloud_id;
 mod gmail_batch;
 pub mod graph;
 mod http;
