@@ -4,6 +4,10 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+### Added
+
+- **Gmail and Outlook through HiTechCloud ID.** A build with no Google or Microsoft OAuth client of its own signs in through HiTechCloud's identity service (`hitechcloud_id`): `gmail::Config::load` and `microsoft::Config::load` fall back to `Config::hitechcloud_id()`, and the FFI takes `hitechcloud-mail` as either client id (redirect `vn.hitechcloud.mail:/oauth`). The provider's refresh token stays at IAM, encrypted. The device keeps IAM's sign-in, which is turned over on each renewal, and is handed short-lived access tokens for IMAP, SMTP, Gmail's API and Graph's profile. Graph mail (push previews, sending through Graph) is not handed out that way: `NeedsConsent`, and Outlook sends over SMTP.
+
 ## [0.1.132-hitechcloud.1] - 2026-12-27
 
 ### Changed
