@@ -412,9 +412,14 @@ impl std::fmt::Display for Pending {
 /// The `Link` a failed `renew` still has to have saved, when IAM turned its refresh token
 /// over before the failure.
 pub fn pending_link(error: &anyhow::Error) -> Option<String> {
+    // `anyhow` hands out a context it was given by `downcast_ref`, not in `chain`.
     error
-        .chain()
-        .find_map(|cause| cause.downcast_ref::<Pending>())
+        .downcast_ref::<Pending>()
+        .or_else(|| {
+            error
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<Pending>())
+        })
         .map(|p| p.link.clone())
 }
 
@@ -493,9 +498,20 @@ mod tests {
     #[test]
     fn a_renewal_turns_the_sign_in_over_and_returns_the_mailboxs_token() {
         let server = Server::start(&["iam.hitechcloud.vn"]);
-        server.handle(|asked| {
+        // IAM takes only the newest refresh token: the one it turned over is spent.
+        let current = std::sync::Mutex::new("rt_1".to_string());
+        server.handle(move |asked| {
+            // Takes the newest refresh token once, and turns it over.
+            let take = |given: Option<String>| {
+                let mut current = current.lock().unwrap();
+                let good = given.as_deref() == Some(current.as_str()) && *current == "rt_1";
+                if good {
+                    *current = "rt_2".into();
+                }
+                good
+            };
             Some(match asked.path.as_str() {
-                "/api/v1/sso/oauth2/token" if asked.form("refresh_token").as_deref() == Some("rt_1") => {
+                "/api/v1/sso/oauth2/token" if take(asked.form("refresh_token")) => {
                     Reply::json(200, &serde_json::json!({"access_token": "at_iam", "refresh_token": "rt_2", "token_type": "Bearer"}))
                 }
                 "/api/v1/sso/oauth2/token" => Reply::json(400, &serde_json::json!({"error": "invalid_grant"})),
