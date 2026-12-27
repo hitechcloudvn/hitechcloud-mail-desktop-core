@@ -67,6 +67,7 @@ REPOS = {
     "android": "hitechcloud-mail-android",
     "ios": "hitechcloud-mail-ios",
     "homebrew-tap": "homebrew-tap",
+    "push": "hitechcloud-mail-push",
 }
 HOME = "https://hitechcloud.vn"
 SUPPORT = "https://support.hitechcloud.vn"
@@ -90,6 +91,7 @@ URL_RULES = [
     (r"\bnimbra-mail/desktop\b", f"{ORG}/{REPOS['desktop']}"),
     (r"\bnimbra-mail/android\b", f"{ORG}/{REPOS['android']}"),
     (r"\bnimbra-mail/ios\b", f"{ORG}/{REPOS['ios']}"),
+    (r"\bnimbra-mail/push\b", f"{ORG}/{REPOS['push']}"),
     (r"\|nimbra-mail\|desktop\|", f"|{ORG}|{REPOS['desktop']}|"),
     (r"(?<=[`'\" ])nimbra-mail(?=[`'\" ,.)])", ORG),
     (r"github\.com/nimbra-mail\b", f"github.com/{ORG}"),
@@ -119,6 +121,10 @@ URL_RULES = [
     (r"nimbra\.me(?![A-Za-z0-9_])(?:/[\w\-./#?=&%]*)?", "hitechcloud.vn"),
     (r"\b([\w.+-]+)@nimbra\.(invalid|sample|example|test)\b", r"\1@hitechcloudmail.\2"),
     (r"\b([\w.+-]+)@nimbra\b", r"\1@hitechcloudmail"),
+    # Discord was upstream's chat: HiTechCloud's support site instead.
+    (r'(?<=href="https://support\.hitechcloud\.vn">)Discord(?=</a>)', "Support"),
+    (r'chat-Discord-5865F2\?style=flat&logo=discord&logoColor=white" alt="Discord"',
+     'support-HiTechCloud-0b6fb8?style=flat" alt="HiTechCloud Support"'),
     # Package and bundle ids.
     (r"\bcom\.riangle\.nimbra\b", BUNDLE),
     (r"\bcom/riangle/nimbra\b", "vn/hitechcloud/mail"),
@@ -152,6 +158,7 @@ NAME_RULES = [
     (r"NIMBRA", UPPER),
     (r"Nimbra(?=[A-Za-z0-9_])", IDENT),
     (r"(?<=[A-Za-z0-9_])(?<!\\[ntr0])Nimbra", IDENT),
+    (r"(?<=[A-Za-z0-9_]\.)Nimbra\b", IDENT),  # Theme.Nimbra (Android styles)
     (r"Nimbra", "{D}"),
     (r"\bnimbra://", KEBAB + "://"),
     (r"\bnimbra::", SNAKE + "::"),
@@ -243,7 +250,7 @@ def is_translation(path: Path) -> bool:
 # Segmenting code into code, strings and comments, so a display name only lands where
 # people read it and code keeps valid identifiers.
 
-def segments_c(text: str, multiline: bool = False):
+def segments_c(text: str, multiline: bool = False, quotes: bool = False):
     """Yields (kind, chunk) with kind 'code', 'str' or 'comment' for C-like sources."""
     i, n, start = 0, len(text), 0
     out = []
@@ -265,6 +272,15 @@ def segments_c(text: str, multiline: bool = False):
             continue
         if c == '"' and i > 0 and text[i - 1] == "'" and text.startswith("'", i + 1):
             i += 1  # the character literal '"'
+            continue
+        if quotes and c in "'`":
+            out.append(("code", text[start:i]))
+            j = i + 1
+            while j < n and text[j] != c and (c == "`" or text[j] != "\n"):
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(("str", text[i:j]))
+            i = start = j
             continue
         if c == '"':
             out.append(("code", text[start:i]))
@@ -342,7 +358,8 @@ def rewrite_all(text: str, kind: str, path: Path) -> str:
         return text
     if kind == "c":
         parts = []
-        for k, chunk in segments_c(text, multiline=path.suffix == ".rs"):
+        js = path.suffix in {".js", ".mjs", ".cjs", ".ts"}
+        for k, chunk in segments_c(text, multiline=path.suffix == ".rs", quotes=js):
             parts.append(rename_text(chunk, display=(k != "code"), lone=FLAT))
         return "".join(parts)
     if kind == "hash":
@@ -437,7 +454,7 @@ def rewrite_files(check: bool) -> list:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("repo", choices=["core", "desktop", "android", "ios", "tap"])
+    ap.add_argument("repo", choices=["core", "desktop", "android", "ios", "tap", "push"])
     ap.add_argument("--icons", action="store_true", help="write the app icons too")
     ap.add_argument("--check", action="store_true", help="only report what is left")
     args = ap.parse_args()

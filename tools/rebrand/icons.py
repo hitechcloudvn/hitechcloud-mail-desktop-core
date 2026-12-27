@@ -117,7 +117,7 @@ def appiconset(logo: Image.Image, folder: Path):
 
 def write(repo: str, root: Path, brand: Path):
     logo = master(brand)
-    fn = {"core": core, "desktop": desktop, "android": android, "ios": ios, "tap": tap}[repo]
+    fn = {"core": core, "desktop": desktop, "android": android, "ios": ios, "tap": tap, "push": tap}[repo]
     fn(logo, root)
     readme_icons(logo, root)
 

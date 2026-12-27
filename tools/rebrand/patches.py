@@ -106,7 +106,8 @@ def before(repo: str, root: Path):
 
 def after(repo: str, root: Path):
     workflows(root)
-    {"core": core, "desktop": desktop, "android": android, "ios": ios, "tap": tap}[repo](root)
+    {"core": core, "desktop": desktop, "android": android, "ios": ios, "tap": tap,
+     "push": push}[repo](root)
     if WARNINGS:
         print(f"{len(WARNINGS)} warnings: check the patches in tools/rebrand/patches.py")
 
@@ -207,3 +208,15 @@ def ios(root: Path):
 
 def tap(root: Path):
     pass
+
+
+# --------------------------------------------------------------------------------------
+# hitechcloud-mail-push (from nimbra-mail/push, AGPL-3.0-or-later)
+
+def push(root: Path):
+    fork_notice(root, "push", "Nimbra push")
+    # The README's banner is AGPL here, not GPL.
+    edit(root, "README.md", "It keeps upstream's license (GPL-3.0-or-later, [LICENSE](LICENSE))",
+         "It keeps upstream's license (AGPL-3.0-or-later, [LICENSE](LICENSE))", optional=True)
+    # A service account address the test reads back lowercased.
+    edit(root, "test/fcm.test.ts", "'HiTechCloudMail-Push-Fcm@", "'HiTechCloud-Mail-Push-Fcm@")
