@@ -2212,7 +2212,12 @@ impl Engine {
 pub(crate) fn clients(
     config: &EngineConfig,
 ) -> Result<(Option<gmail::Config>, Option<microsoft::Config>)> {
+    // `hitechcloud-mail` (`hitechcloud_id::CLIENT_ID`) for either: signs in through
+    // HiTechCloud ID, with no client of Google's or Microsoft's in the app. Its redirect is
+    // `vn.hitechcloud.mail:/oauth`.
+    let via_id = |id: &str| id.trim() == hitechcloud_mail_core::hitechcloud_id::CLIENT_ID;
     let google = match config.google_client_id.as_deref() {
+        Some(id) if via_id(id) => Some(gmail::Config::hitechcloud_id()),
         Some(id) => Some(
             gmail::Config::new(id, config.google_client_secret.as_deref())
                 .ok_or_else(|| HiTechCloudMailError::invalid("The Google client id is empty."))?,
@@ -2220,6 +2225,7 @@ pub(crate) fn clients(
         None => None,
     };
     let microsoft = match config.microsoft_client_id.as_deref() {
+        Some(id) if via_id(id) => Some(microsoft::Config::hitechcloud_id()),
         Some(id) => Some(microsoft::Config::new(id).ok_or_else(|| {
             HiTechCloudMailError::invalid("The Microsoft client id is not a GUID.")
         })?),

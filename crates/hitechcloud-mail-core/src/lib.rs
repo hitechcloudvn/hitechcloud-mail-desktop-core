@@ -71,6 +71,7 @@ pub mod filters;
 pub mod gmail;
 mod gmail_batch;
 pub mod graph;
+pub mod hitechcloud_id;
 mod http;
 mod imap_compress;
 pub mod imap_mail;
