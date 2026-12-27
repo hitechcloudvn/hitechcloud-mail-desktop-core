@@ -4,6 +4,8 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.132-hitechcloud.1] - 2026-12-27
+
 ### Changed
 
 <!-- hitechcloud:keep -->
