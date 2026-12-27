@@ -372,7 +372,13 @@ pub fn renew(sealed: &str, resource: Option<&str>, timeout: Duration) -> Result<
         // IAM's refresh token was turned over already: the old one is spent (using it again
         // would end the whole sign-in at IAM), so the error carries the new `Link` for the
         // caller to save all the same (`pending_link`).
-        Err(error) => return Err(error.context(Pending(next.seal()))),
+        Err(error) => {
+            let shown = error.to_string();
+            return Err(error.context(Pending {
+                link: next.seal(),
+                shown,
+            }));
+        }
     };
     if let Some(mailbox) = token.mailbox_id
         && mailbox != link.mailbox
@@ -388,13 +394,18 @@ pub fn renew(sealed: &str, resource: Option<&str>, timeout: Duration) -> Result<
 }
 
 /// A renewal that turned IAM's refresh token over but did not get the mailbox's token: the
-/// `Link` to save all the same (`pending_link`).
+/// `Link` to save all the same (`pending_link`). It reads as the failure it wraps.
 #[derive(Debug)]
-pub struct Pending(pub String);
+pub struct Pending {
+    link: String,
+    shown: String,
+}
+
+impl std::error::Error for Pending {}
 
 impl std::fmt::Display for Pending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the HiTechCloud ID sign-in was renewed")
+        f.write_str(&self.shown)
     }
 }
 
@@ -404,7 +415,7 @@ pub fn pending_link(error: &anyhow::Error) -> Option<String> {
     error
         .chain()
         .find_map(|cause| cause.downcast_ref::<Pending>())
-        .map(|p| p.0.clone())
+        .map(|p| p.link.clone())
 }
 
 #[cfg(test)]
