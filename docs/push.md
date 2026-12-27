@@ -1,7 +1,7 @@
 # Push
 
-New mail on iOS the moment it arrives, through Nimbra's push server (`https://push.nimbra.me`, the
-[push](https://github.com/nimbra-mail/push) repo). The server's API (its endpoints, limits and the
+New mail on iOS the moment it arrives, through HiTechCloud Mail's push server (`https://push-mail.hitechcloud.vn`, the
+[push](https://github.com/hitechcloudvn/push) repo). The server's API (its endpoints, limits and the
 APNs payloads it sends) is the push contract, kept with the server; this page is the engine's side
 of it. Only the iOS app uses push: the Mac app's sign-ins ask for what they always have.
 
@@ -25,7 +25,7 @@ of it. Only the iOS app uses push: the Mac app's sign-ins ask for what they alwa
 - **An account** (`enablePush(accountId:target:existing:)`, `renewPush`, `disablePush`). Pass the
   registration kept for the account as `existing` when enabling it again: it is ended first (at
   the server, and a Graph subscription at Graph, best effort), so no old one stays alive.
-  - Gmail: `users.watch` on the inbox (labels `INBOX`, `include`) for Nimbra's Pub/Sub topic (100
+  - Gmail: `users.watch` on the inbox (labels `INBOX`, `include`) for HiTechCloud Mail's Pub/Sub topic (100
     quota units), then `POST /v1/accounts` with the address, an access token (the server proves
     it with Google's tokeninfo and drops it), the hint and the watch's expiry. That token is a
     separate one, asked for by a refresh grant with `scope=…/auth/userinfo.email` alone, so the
@@ -93,7 +93,7 @@ entitlement is granted. Microsoft pushes only new messages, so Graph is `alert` 
 
 ## Security
 
-- The push server is reached at an allowlisted host (`push.nimbra.me`) over https only, and no
+- The push server is reached at an allowlisted host (`push-mail.hitechcloud.vn`) over https only, and no
   redirect is followed, so the device secret and the access tokens never go anywhere else. Graph
   calls follow no redirect either. Tests route the hosts to local servers in the crate's own test
   build; nothing at run time can change where requests go.

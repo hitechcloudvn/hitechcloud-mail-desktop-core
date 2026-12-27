@@ -26,7 +26,7 @@ jobs:
     # Main only, on Blacksmith: GitHub's free macOS runners queue for a long time or never
     # start. A pull request is checked on Linux.
     if: github.event_name != 'pull_request'
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -74,7 +74,7 @@ jobs:
     name: iOS targets and XCFramework
     # Main only, on Blacksmith, as the check above. A pull request is checked on Linux.
     if: github.event_name != 'pull_request'
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1
@@ -90,9 +90,9 @@ jobs:
       - name: Build the XCFramework and the Swift bindings
         run: ./scripts/build-ios-core.sh
       - name: The committed Swift bindings are current
-        run: git diff --exit-code -- Sources/NimbraCore
+        run: git diff --exit-code -- Sources/HiTechCloudMailCore
       - name: The Swift package builds for iOS
         run: |
           set -o pipefail
-          xcodebuild -scheme NimbraCore -destination 'generic/platform=iOS Simulator' \
+          xcodebuild -scheme HiTechCloudMailCore -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build

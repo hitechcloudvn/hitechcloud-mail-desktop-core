@@ -3,7 +3,7 @@
 //!
 //! IMAP4 Namespace
 //!
-//! (Nimbra: no imap-proto release reads a NAMESPACE response, and the `imap` crate takes a
+//! (HiTechCloud Mail: no imap-proto release reads a NAMESPACE response, and the `imap` crate takes a
 //! line it cannot read for a BYE, which leaves the connection in the middle of the reply.)
 //!
 

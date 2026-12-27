@@ -1786,6 +1786,69 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hitechcloud-mail-core"
+version = "0.1.132"
+dependencies = [
+ "anyhow",
+ "apple-native-keyring-store",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "chrono",
+ "ego-tree",
+ "flate2",
+ "futures",
+ "getrandom 0.4.4",
+ "html2text",
+ "icu_normalizer",
+ "icu_properties",
+ "if-addrs",
+ "image",
+ "imagesize",
+ "imap",
+ "imap-proto",
+ "keyring-core",
+ "mail-parser",
+ "openssl",
+ "pgp",
+ "psl",
+ "rand",
+ "regex",
+ "resvg",
+ "roxmltree",
+ "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
+ "schannel",
+ "scraper",
+ "secret-service",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tungstenite",
+ "ureq",
+ "url",
+ "webpki-root-certs",
+ "webpki-roots",
+ "windows-native-keyring-store",
+ "windows-sys 0.61.2",
+ "zbus-secret-service-keyring-store",
+]
+
+[[package]]
+name = "hitechcloud-mail-ffi"
+version = "0.1.132"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "hitechcloud-mail-core",
+ "keyring-core",
+ "serde_json",
+ "uniffi",
+ "url",
+]
+
+[[package]]
 name = "hkdf"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2366,69 +2429,6 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
-
-[[package]]
-name = "nimbra-core"
-version = "0.1.132"
-dependencies = [
- "anyhow",
- "apple-native-keyring-store",
- "aws-lc-rs",
- "base64 0.23.1",
- "chrono",
- "ego-tree",
- "flate2",
- "futures",
- "getrandom 0.4.4",
- "html2text",
- "icu_normalizer",
- "icu_properties",
- "if-addrs",
- "image",
- "imagesize",
- "imap",
- "imap-proto",
- "keyring-core",
- "mail-parser",
- "openssl",
- "pgp",
- "psl",
- "rand",
- "regex",
- "resvg",
- "roxmltree",
- "rusqlite",
- "rustls",
- "rustls-platform-verifier",
- "schannel",
- "scraper",
- "secret-service",
- "security-framework",
- "serde",
- "serde_json",
- "sha2",
- "tungstenite",
- "ureq",
- "url",
- "webpki-root-certs",
- "webpki-roots",
- "windows-native-keyring-store",
- "windows-sys 0.61.2",
- "zbus-secret-service-keyring-store",
-]
-
-[[package]]
-name = "nimbra-ffi"
-version = "0.1.132"
-dependencies = [
- "anyhow",
- "chrono",
- "keyring-core",
- "nimbra-core",
- "serde_json",
- "uniffi",
- "url",
-]
 
 [[package]]
 name = "nom"

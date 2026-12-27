@@ -287,7 +287,7 @@ fn name_attribute(i: &[u8]) -> IResult<&[u8], NameAttribute<'_>> {
 }
 
 /// A quoted string's contents with its escapes undone: `\"` is `"` and `\\` is `\`.
-/// (Nimbra: `quoted` keeps them as sent, so a folder named `Say "hi"` was listed as
+/// (HiTechCloud Mail: `quoted` keeps them as sent, so a folder named `Say "hi"` was listed as
 /// `Say \"hi\"`, and SELECT, which escapes the name again, asked for a folder that
 /// does not exist.)
 pub(crate) fn unescaped(text: &str) -> Cow<'_, str> {
@@ -542,7 +542,7 @@ fn msg_att_envelope(i: &[u8]) -> IResult<&[u8], AttributeValue<'_>> {
 fn msg_att_internal_date(i: &[u8]) -> IResult<&[u8], AttributeValue<'_>> {
     map(
         preceded(tag_no_case("INTERNALDATE "), nstring),
-        // Nimbra: NIL (or a date not in UTF-8) is no date, read as one that does not
+        // HiTechCloud Mail: NIL (or a date not in UTF-8) is no date, read as one that does not
         // parse, rather than a panic.
         |date| AttributeValue::InternalDate(String::from_utf8_lossy(date.unwrap_or_default())),
     )(i)

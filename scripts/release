@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Releases nimbra-core: ./scripts/release <version> [--dry-run]
+# Releases hitechcloud-mail-core: ./scripts/release <version> [--dry-run]
 #
 # In order, stopping at the first problem:
 #   1. checks: on main, in sync with origin, clean (only CHANGELOG.md may differ), the
@@ -27,12 +27,12 @@ cd "$(dirname "$0")/.."
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-REPO=nimbra-mail/core
-ASSET=NimbraFFI.xcframework.zip
-SWIFT_API=Sources/NimbraCore/NimbraCore.swift
+REPO=hitechcloudvn/hitechcloud-mail-desktop-core
+ASSET=HiTechCloudMailFFI.xcframework.zip
+SWIFT_API=Sources/HiTechCloudMailCore/HiTechCloudMailCore.swift
 # The Android app's engine: the shared libraries and the Kotlin API.
-ANDROID_ASSET=NimbraCoreAndroid.zip
-KOTLIN_API=android/kotlin/com/riangle/nimbra/core/nimbra_ffi.kt
+ANDROID_ASSET=HiTechCloudMailCoreAndroid.zip
+KOTLIN_API=android/kotlin/vn/hitechcloud/mail/core/hitechcloud_mail_ffi.kt
 
 VERSION=""
 DRY_RUN=0
@@ -44,14 +44,14 @@ for arg in "$@"; do
     *) [ -z "$VERSION" ] || fail "One version only."; VERSION="$arg" ;;
   esac
 done
-[[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+[[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] \
   || fail "Usage: ./scripts/release <version like 0.2.0> [--dry-run]"
 TAG="v$VERSION"
 RELEASE_URL="https://github.com/$REPO/releases/download/$TAG/$ASSET"
 
 # What the release commit carries besides CHANGELOG.md. From the version step until that
 # commit, any stop (and every dry run) puts these back as they were.
-RELEASE_FILES=(Package.swift crates/nimbra-core/Cargo.toml crates/nimbra-ffi/Cargo.toml Cargo.lock)
+RELEASE_FILES=(Package.swift crates/hitechcloud-mail-core/Cargo.toml crates/hitechcloud-mail-ffi/Cargo.toml Cargo.lock)
 # The release notes and the downloaded zip live here.
 WORK="$(mktemp -d)"
 RESTORE=0
@@ -87,8 +87,19 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then fail "$TAG alread
 LAST_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)"
 python3 - "$VERSION" "${LAST_TAG#v}" <<'PY' || fail "$VERSION is not newer than the last release (${LAST_TAG:-none})."
 import sys
-new = tuple(int(x) for x in sys.argv[1].split("."))
-last = tuple(int(x) for x in sys.argv[2].split(".")) if sys.argv[2] else None
+# Semantic versions: 0.1.132-hitechcloud.2 is newer than 0.1.132-hitechcloud.1, and
+# a first 0.1.132-hitechcloud.1 is newer than the upstream 0.1.132 it is built on.
+def key(v):
+    base, _, pre = v.partition("-")
+    nums = tuple(int(x) for x in base.split("."))
+    if not pre:
+        return nums, (1,)
+    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
+    return nums, (0,) + parts
+new = key(sys.argv[1])
+last = key(sys.argv[2]) if sys.argv[2] else None
+if last and "-" not in sys.argv[2] and "-" in sys.argv[1] and new[0] == last[0]:
+    sys.exit(0)
 sys.exit(0 if last is None or new > last else 1)
 PY
 
@@ -203,7 +214,7 @@ sed 's/^/  /' "$NOTES"
 # 3. The version, before anything is built, so the engine and its zip report it.
 say "Version $VERSION"
 RESTORE=1
-python3 - "$VERSION" crates/nimbra-core/Cargo.toml crates/nimbra-ffi/Cargo.toml <<'PY' || fail "Couldn't set the crates' version."
+python3 - "$VERSION" crates/hitechcloud-mail-core/Cargo.toml crates/hitechcloud-mail-ffi/Cargo.toml <<'PY' || fail "Couldn't set the crates' version."
 import re, sys
 version, *paths = sys.argv[1:]
 for path in paths:
@@ -220,13 +231,13 @@ python3 - "$VERSION" <<'PY' || fail "The crates or Cargo.lock aren't at $VERSION
 import re, sys
 version = sys.argv[1]
 lock = open("Cargo.lock").read()
-for path, crate in (("crates/nimbra-core/Cargo.toml", "nimbra-core"), ("crates/nimbra-ffi/Cargo.toml", "nimbra-ffi")):
+for path, crate in (("crates/hitechcloud-mail-core/Cargo.toml", "hitechcloud-mail-core"), ("crates/hitechcloud-mail-ffi/Cargo.toml", "hitechcloud-mail-ffi")):
     if not re.search(rf'^version = "{re.escape(version)}"$', open(path).read(), re.M):
         sys.exit(f"{path} isn't at {version}.")
     if not re.search(rf'^name = "{crate}"\nversion = "{re.escape(version)}"$', lock, re.M):
         sys.exit(f"Cargo.lock doesn't have {crate} at {version}.")
 PY
-echo "nimbra-core and nimbra-ffi are at $VERSION (Cargo.toml and Cargo.lock)."
+echo "hitechcloud-mail-core and hitechcloud-mail-ffi are at $VERSION (Cargo.toml and Cargo.lock)."
 
 # 4. Format, lint, test (what CI runs).
 say "Format, lint and test"
@@ -281,7 +292,7 @@ say "Committing and tagging $TAG"
 git add CHANGELOG.md "${RELEASE_FILES[@]}"
 git commit --quiet -m "chore(release): $TAG"
 RESTORE=0
-git tag -a "$TAG" -m "nimbra-core $VERSION"
+git tag -a "$TAG" -m "hitechcloud-mail-core $VERSION"
 git push --quiet origin main
 git push --quiet origin "$TAG"
 
@@ -310,16 +321,16 @@ gh release view "$TAG" --repo "$REPO" --json url -q .url
 cat <<EOF
 
 To use it, in desktop's Cargo.toml (both lines):
-  nimbra-core = { git = "https://github.com/$REPO", tag = "$TAG" }
-  nimbra-core = { git = "https://github.com/$REPO", tag = "$TAG", features = ["test-support"] }
+  hitechcloud-mail-core = { git = "https://github.com/$REPO", tag = "$TAG" }
+  hitechcloud-mail-core = { git = "https://github.com/$REPO", tag = "$TAG", features = ["test-support"] }
 
 In ios's project.yml, then run xcodegen:
   packages:
-    NimbraCore:
+    HiTechCloudMailCore:
       url: https://github.com/$REPO
       exactVersion: $VERSION
 
 In android's gradle.properties:
-  nimbra.core.version=$VERSION
-  nimbra.core.sha256=$ANDROID_CHECKSUM
+  hitechcloudmail.core.version=$VERSION
+  hitechcloudmail.core.sha256=$ANDROID_CHECKSUM
 EOF

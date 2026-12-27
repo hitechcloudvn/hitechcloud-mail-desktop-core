@@ -14,13 +14,13 @@ use crate::{
     types::*,
 };
 
-/// Nimbra: the deepest a body structure, or an extension's lists, may nest. Each level is
+/// HiTechCloud Mail: the deepest a body structure, or an extension's lists, may nest. Each level is
 /// a call inside another, and the sender of a message chooses how deep its parts go: 80
 /// messages attached one in another ran a 512 KiB thread out of stack, which ends the app.
 /// Deeper, the reply does not parse.
 const MAX_DEPTH: usize = 32;
 
-/// Nimbra: `parser` for what is `depth` levels down, or a failure past `MAX_DEPTH`.
+/// HiTechCloud Mail: `parser` for what is `depth` levels down, or a failure past `MAX_DEPTH`.
 fn nested<'a, O>(
     depth: usize,
     i: &'a [u8],
@@ -116,7 +116,7 @@ fn body_ext_mpart(i: &[u8]) -> IResult<&[u8], BodyExtMPart<'_>> {
     ))
 }
 
-// Nimbra: backported from imap-proto 0.17. RFC 3501 defines `body-fld-enc` as a string,
+// HiTechCloud Mail: backported from imap-proto 0.17. RFC 3501 defines `body-fld-enc` as a string,
 // never NIL, but iCloud sends NIL for a part with no Content-Transfer-Encoding header,
 // which RFC 2045 s6.1 defaults to 7bit. Rejecting it fails the whole FETCH.
 fn body_encoding(i: &[u8]) -> IResult<&[u8], ContentEncoding<'_>> {
@@ -155,7 +155,7 @@ fn body_lang(i: &[u8]) -> IResult<&[u8], Option<Vec<Cow<'_, str>>>> {
 fn body_param(i: &[u8]) -> IResult<&[u8], BodyParams<'_>> {
     alt((
         map(nil, |_| None),
-        // Nimbra: an empty list as none. Proton Mail Bridge (gluon) writes a disposition
+        // HiTechCloud Mail: an empty list as none. Proton Mail Bridge (gluon) writes a disposition
         // with no parameters (`Content-Disposition: inline`) as `("inline" ())`.
         map(tag("()"), |_| None),
         map(
@@ -204,7 +204,7 @@ fn body_disposition(i: &[u8]) -> IResult<&[u8], Option<ContentDisposition<'_>>> 
     ))(i)
 }
 
-/// A media type or subtype; Nimbra: `NIL` as `default`. Proton Mail Bridge (gluon) writes
+/// A media type or subtype; HiTechCloud Mail: `NIL` as `default`. Proton Mail Bridge (gluon) writes
 /// `NIL NIL` for a part whose Content-Type it cannot read, which RFC 2045 says is
 /// text/plain.
 fn media_name(default: &'static str) -> impl FnMut(&[u8]) -> IResult<&[u8], &str> {
@@ -288,7 +288,7 @@ fn body_type_message(depth: usize, i: &[u8]) -> IResult<&[u8], BodyStructure<'_>
             body_fields,
             tag(" "),
             envelope,
-            // Nimbra: optional. Proton Mail Bridge (gluon) writes the attached message's
+            // HiTechCloud Mail: optional. Proton Mail Bridge (gluon) writes the attached message's
             // body right after its envelope, `NIL)("text" …`, with no space.
             opt(tag(" ")),
             |i| body_at(depth + 1, i),
@@ -377,7 +377,7 @@ mod tests {
 
     const EMPTY: &[u8] = &[];
 
-    // Nimbra: Dovecot's reply for a file name written in raw Latin-1.
+    // HiTechCloud Mail: Dovecot's reply for a file name written in raw Latin-1.
     #[test]
     fn a_file_name_in_latin_1_is_read() {
         let param = body_param(b"(\"name\" {7}\r\nGr\xfc\xdfe.x) ");
@@ -401,7 +401,7 @@ mod tests {
         });
     }
 
-    // Nimbra: valid UTF-8 is borrowed as before, not copied.
+    // HiTechCloud Mail: valid UTF-8 is borrowed as before, not copied.
     #[test]
     fn utf_8_text_is_borrowed() {
         assert_matches!(
@@ -455,7 +455,7 @@ mod tests {
             .unwrap()
     }
 
-    // Nimbra: a sender's nesting ends in an error, never in a stack overflow.
+    // HiTechCloud Mail: a sender's nesting ends in an error, never in a stack overflow.
     #[test]
     fn a_structure_nested_too_deep_is_refused() {
         for nest in [in_messages, in_multiparts, in_extension] {
@@ -467,7 +467,7 @@ mod tests {
         }
     }
 
-    // Nimbra: an extension's depth is counted from its own part, so the deepest part may
+    // HiTechCloud Mail: an extension's depth is counted from its own part, so the deepest part may
     // carry the deepest extension, and both limits hold together.
     #[test]
     fn the_deepest_part_may_carry_the_deepest_extension() {
@@ -476,7 +476,7 @@ mod tests {
         assert!(!parses(around(MAX_DEPTH + 1, &in_extension(MAX_DEPTH))));
     }
 
-    // Nimbra: iCloud's reply for a part with no Content-Transfer-Encoding header.
+    // HiTechCloud Mail: iCloud's reply for a part with no Content-Transfer-Encoding header.
     #[test]
     fn a_nil_encoding_is_7bit() {
         let reply = b"* 14 FETCH (UID 439 BODYSTRUCTURE (\"text\" \"html\" (\"CHARSET\" \"iso-8859-1\") NIL NIL NIL 7139 85 NIL NIL NIL NIL))\r\n";

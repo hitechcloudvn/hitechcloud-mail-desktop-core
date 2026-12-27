@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, X.Y.Z (no v)
+        description: Version to release, X.Y.Z or X.Y.Z-hitechcloud.N (no v)
         required: true
         type: string
       dry_run:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   inputs:
     name: Check the inputs
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Version is X.Y.Z and the run is from main
@@ -35,8 +35,8 @@ jobs:
           VERSION: ${{ inputs.version }}
           REF: ${{ github.ref }}
         run: |
-          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::The version must be X.Y.Z, like 0.2.0 (no v)."
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::The version must be X.Y.Z or X.Y.Z-suffix, like 0.1.132-hitechcloud.1 (no v)."
             exit 1
           fi
           if [ "$REF" != refs/heads/main ]; then
@@ -47,7 +47,7 @@ jobs:
   release:
     name: ${{ inputs.dry_run && format('Dry run of v{0}', inputs.version) || format('Release v{0}', inputs.version) }}
     needs: inputs
-    runs-on: blacksmith-6vcpu-macos-26
+    runs-on: macos-26
     timeout-minutes: 120
     # Holds RELEASE_TOKEN; the owner can require approval and limit it to main.
     environment: release
@@ -57,13 +57,12 @@ jobs:
       VERSION: ${{ inputs.version }}
       DRY_RUN: ${{ inputs.dry_run }}
     steps:
-      - name: RELEASE_TOKEN is set
+      - name: RELEASE_TOKEN or the workflow's token
         env:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::error::Add the RELEASE_TOKEN secret to the release environment (docs/releasing.md)."
-            exit 1
+            echo "::notice::No RELEASE_TOKEN: the workflow's own token pushes the release commit and tag."
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,7 +73,7 @@ jobs:
           fetch-depth: 0
           # The owner's token, which may push the release commit to main (the ruleset lets
           # admins bypass) and the tag. GITHUB_TOKEN can't.
-          token: ${{ secrets.RELEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
 
       - name: The changelog has notes for this version
         run: |
@@ -158,12 +157,12 @@ jobs:
 
       - name: Git identity
         run: |
-          git config user.name "Luan Gjokaj"
-          git config user.email "6809696+luangjokaj@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898828+github-actions[bot]@users.noreply.github.com"
 
       - name: ./scripts/release ${{ inputs.version }}
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           if [ "$DRY_RUN" = true ]; then
             ./scripts/release "$VERSION" --dry-run

@@ -962,7 +962,7 @@ fn test_parsing_of_bye_response() {
     };
 }
 
-// Nimbra: a header's raw 8-bit text, quoted (QQ Mail), as IMAP4rev2 allows.
+// HiTechCloud Mail: a header's raw 8-bit text, quoted (QQ Mail), as IMAP4rev2 allows.
 #[test]
 fn test_quoted_eight_bit() {
     let response = "* 1 FETCH (UID 9 BODY[HEADER] \"Subject: 你好\")\r\n";
@@ -982,13 +982,13 @@ fn test_quoted_eight_bit() {
     assert!(matches!(parse_response(response), Ok((_, Response::Fetch(..)))));
 }
 
-// Nimbra: a raw CR or LF is still not a quoted character.
+// HiTechCloud Mail: a raw CR or LF is still not a quoted character.
 #[test]
 fn test_quoted_line_break() {
     assert!(parse_response(b"* 1 FETCH (UID 9 BODY[TEXT] \"a\rb\")\r\n").is_err());
 }
 
-// Nimbra: INTERNALDATE NIL is no date, not a panic.
+// HiTechCloud Mail: INTERNALDATE NIL is no date, not a panic.
 #[test]
 fn test_internal_date_nil() {
     match parse_response(b"* 1 FETCH (UID 9 INTERNALDATE NIL)\r\n") {
@@ -999,7 +999,7 @@ fn test_internal_date_nil() {
     }
 }
 
-// Nimbra: a partial range echoed whole (`<0.2048>`) reads as its start.
+// HiTechCloud Mail: a partial range echoed whole (`<0.2048>`) reads as its start.
 #[test]
 fn test_body_section_range_echoed() {
     match parse_response(b"* 1 FETCH (UID 9 BODY[TEXT]<0.2048> {2}\r\nhi)\r\n") {
@@ -1015,7 +1015,7 @@ fn test_body_section_range_echoed() {
     }
 }
 
-// Nimbra: a Gmail label sent as a literal, as Gmail sends one it cannot quote.
+// HiTechCloud Mail: a Gmail label sent as a literal, as Gmail sends one it cannot quote.
 #[test]
 fn test_gmail_label_literal() {
     match parse_response(b"* 1 FETCH (UID 9 X-GM-LABELS (\\Inbox {6}\r\nab\"c d Work) FLAGS (\\Seen))\r\n")

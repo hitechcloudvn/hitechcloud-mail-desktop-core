@@ -1,12 +1,12 @@
 # The local mail store
 
-Issue: nimbra-mail/desktop#53. Status: the engine side is implemented in
-`crates/nimbra-core/src/mailstore/` (with its tests in `mailstore/tests.rs`); the desktop
+Issue: hitechcloudvn/hitechcloud-mail-desktop#53. Status: the engine side is implemented in
+`crates/hitechcloud-mail-core/src/mailstore/` (with its tests in `mailstore/tests.rs`); the desktop
 moves to it next, the iOS app after.
 
 ## Goals
 
-- Every thread Nimbra has listed or opened once is kept on the device, encrypted, with no
+- Every thread HiTechCloud Mail has listed or opened once is kept on the device, encrypted, with no
   cap of 300 rows per mailbox, within one window: "Keep mail on this Mac for" (1 year by
   default). Nothing older than the window is kept, whatever brought it in.
 - Scrolling reads the store. The network is asked only past what the store holds, and the
@@ -58,7 +58,7 @@ file of the folder while a database may be open. Clearing kept mail
   release. (`bundled-sqlcipher-vendored-openssl` is the fallback for a non-Apple target.)
 - **The key** is not a new Keychain item. It is derived from the account's existing store
   key (32 random bytes in the Keychain, `store-key-<account>`, read by `Store::open`):
-  `SHA-256("nimbra mail database v1" || store key)`, handed to SQLCipher as a raw key
+  `SHA-256("hitechcloudmail mail database v1" || store key)`, handed to SQLCipher as a raw key
   (`PRAGMA key = "x'…'"`), so there is no password stretching and no second Keychain prompt
   on macOS. The derived key lives only in memory, is never logged, and is zeroed when the
   `Store` goes.
@@ -73,7 +73,7 @@ file of the folder while a database may be open. Clearing kept mail
 
 ## Threads and connections
 
-- **One writer thread per database** (`nimbra-mail-db`), as `store.rs` has one writer: it
+- **One writer thread per database** (`hitechcloud-mail-mail-db`), as `store.rs` has one writer: it
   owns the only write connection, runs each write in one transaction, in the order handed
   over. `write` waits for its answer (background threads); `write_soon` returns at once
   (any thread, the main thread included). Label changes (`relabel_soon`) waiting one behind
@@ -390,7 +390,7 @@ On first open:
 ## Public API (Rust)
 
 ```rust
-use nimbra_core::mailstore::{self, Backfill, MailStore, Page, Pace, Step, Window};
+use hitechcloud_mail_core::mailstore::{self, Backfill, MailStore, Page, Pace, Step, Window};
 
 // Open: one per account and process (the same Arc when opened again). Imports the old
 // view-*/label-* records the first time. Blocking (disk, the Keychain via Store::open).

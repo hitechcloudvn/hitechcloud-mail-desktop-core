@@ -1,0 +1,34 @@
+[package]
+name = "hitechcloud-mail-ffi"
+version = "0.1.132"
+edition = "2024"
+description = "HiTechCloud Mail's mail engine for Swift: a UniFFI facade over hitechcloud-mail-core."
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+# `lib` for Rust tests, `staticlib` for the iOS XCFramework, `cdylib` for generating the
+# Swift bindings from the library's metadata.
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "hitechcloud_mail_ffi"
+
+[[bin]]
+# Generates the Swift bindings (`scripts/build-ios-core.sh`). Host only.
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+hitechcloud-mail-core = { path = "../hitechcloud-mail-core" }
+anyhow = "1.0.105"
+chrono = "0.4.45"
+keyring-core = "1.1"
+serde_json = "1.0.154"
+uniffi = "0.33"
+
+[dev-dependencies]
+hitechcloud-mail-core = { path = "../hitechcloud-mail-core", features = ["test-support"] }
+url = "2.5.9"

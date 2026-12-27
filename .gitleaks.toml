@@ -1,0 +1,7 @@
+# Test fixtures only: throwaway keys made for the tests (TEST-ONLY), public upstream too.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test fixtures"
+paths = ['''crates/hitechcloud-mail-core/testdata/''']

@@ -71,7 +71,7 @@ pub fn string_utf8(i: &[u8]) -> IResult<&[u8], &str> {
 
 // string bytes as text: UTF-8, else Latin-1
 //
-// Nimbra: servers such as Dovecot hand on a file name as its message has it, and older
+// HiTechCloud Mail: servers such as Dovecot hand on a file name as its message has it, and older
 // mail programs wrote umlauts there as raw Latin-1 bytes. Refusing them fails the whole
 // FETCH.
 pub fn string_text(i: &[u8]) -> IResult<&[u8], Cow<'_, str>> {
@@ -87,7 +87,7 @@ fn text_of(bytes: &[u8]) -> Cow<'_, str> {
 
 // quoted = DQUOTE *QUOTED-CHAR DQUOTE
 //
-// Nimbra: a QUOTED-CHAR may also be any byte from 0x80 up, as IMAP4rev2 (RFC 9051) allows
+// HiTechCloud Mail: a QUOTED-CHAR may also be any byte from 0x80 up, as IMAP4rev2 (RFC 9051) allows
 // UTF-8 there. Servers such as QQ Mail send a header's raw 8-bit text quoted.
 pub fn quoted(i: &[u8]) -> IResult<&[u8], &[u8]> {
     delimited(
