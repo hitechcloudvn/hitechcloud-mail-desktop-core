@@ -238,6 +238,9 @@ mod tests {
 
     #[test]
     fn filters_are_kept_in_order_for_each_account() {
+        // A settings backup made meanwhile (`a_backup_carries_the_filters_and_adds_each_only_once`)
+        // must not catch this test's filters halfway.
+        let _held = crate::engine::locked(&crate::engine::tests::PREFERENCES);
         let engine = engine();
         let (id, _) = fake_account(&engine, "filters@example.org");
         let (other, _) = fake_account(&engine, "nofilters@example.org");
@@ -279,6 +282,9 @@ mod tests {
 
     #[test]
     fn a_filter_that_cannot_be_saved_says_why() {
+        // A settings backup made meanwhile (`a_backup_carries_the_filters_and_adds_each_only_once`)
+        // must not catch this test's filters halfway.
+        let _held = crate::engine::locked(&crate::engine::tests::PREFERENCES);
         let engine = engine();
         let (id, _) = fake_account(&engine, "refuses@example.org");
         let why = |filter: MailFilter| engine.filter_problem(id.clone(), filter).unwrap();
@@ -315,6 +321,9 @@ mod tests {
 
     #[test]
     fn new_mail_is_filtered_and_what_was_there_only_when_asked() {
+        // A settings backup made meanwhile (`a_backup_carries_the_filters_and_adds_each_only_once`)
+        // must not catch this test's filters halfway.
+        let _held = crate::engine::locked(&crate::engine::tests::PREFERENCES);
         let engine = engine();
         let (id, fake) = fake_account(&engine, "sorts@example.org");
         let at = now_ms();
