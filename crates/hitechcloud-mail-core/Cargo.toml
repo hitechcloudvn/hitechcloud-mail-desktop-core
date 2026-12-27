@@ -1,6 +1,6 @@
 [package]
 name = "hitechcloud-mail-core"
-version = "0.1.132-hitechcloud.1"
+version = "0.1.132-hitechcloud.2"
 edition = "2024"
 description = "HiTechCloud Mail's mail engine, without any UI: providers (Gmail, Microsoft, IMAP and SMTP), MIME, discovery, the encrypted store, sending, contacts, signatures and preferences."
 license = "GPL-3.0-or-later"
