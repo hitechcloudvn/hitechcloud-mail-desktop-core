@@ -45,6 +45,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::bimi::VerifiedMark;
 use crate::fetching::{Fetched, Oversize, get};
 use crate::mail::Authenticity;
 use crate::rich::ImageKind;
@@ -165,6 +166,9 @@ pub struct Picture {
     pub bytes: Vec<u8>,
     pub kind: ImageKind,
     pub source: Source,
+    /// Whose the brand logo was verified to be by its certificate (`Source::Business` only,
+    /// so only for mail that passed DMARC): its sender can be shown as verified.
+    pub mark: Option<VerifiedMark>,
 }
 
 /// The sizes pictures are asked for and kept at: a request takes the next one up.
@@ -237,18 +241,22 @@ pub fn picture_with(
         }
         let key = Key::new(source, &subject, asked.size);
         let _busy = Busy::claim(&key.picture);
-        let stale = match look(store, &key) {
-            Look::Fresh(Some(found)) => return Ok(Some(picture_of(found, source))),
+        let stale = match look(store, source, &subject, &key) {
+            Look::Fresh(Some(found)) => {
+                return Ok(Some(picture_of(store, found, source, &subject)));
+            }
             Look::Fresh(None) => continue,
             Look::Stale(stale) => stale,
         };
         match download(store, source, &subject, asked.size) {
             Ok(Some(found)) => {
                 keep(store, &key, Some(&found.1));
-                return Ok(Some(picture_of(found, source)));
+                return Ok(Some(picture_of(store, found, source, &subject)));
             }
             Ok(None) => keep(store, &key, None),
-            Err(_) if stale.is_some() => return Ok(stale.map(|found| picture_of(found, source))),
+            Err(_) if stale.is_some() => {
+                return Ok(stale.map(|found| picture_of(store, found, source, &subject)));
+            }
             Err(error) => failed = Some(error),
         }
     }
@@ -280,8 +288,13 @@ pub fn cached_with(
                 None => continue,
             }
         }
-        match look(store, &Key::new(source, &subject, asked.size)) {
-            Look::Fresh(Some(found)) => return Some(picture_of(found, source)),
+        match look(
+            store,
+            source,
+            &subject,
+            &Key::new(source, &subject, asked.size),
+        ) {
+            Look::Fresh(Some(found)) => return Some(picture_of(store, found, source, &subject)),
             Look::Fresh(None) => continue,
             Look::Stale(_) => return None,
         }
@@ -311,9 +324,9 @@ pub fn kept_any_size(
             continue;
         };
         for &size in &sizes {
-            match look(store, &Key::new(source, &subject, size)) {
+            match look(store, source, &subject, &Key::new(source, &subject, size)) {
                 Look::Fresh(Some(found)) | Look::Stale(Some(found)) => {
-                    return Some(picture_of(found, source));
+                    return Some(picture_of(store, found, source, &subject));
                 }
                 // A miss holds for every size: the next source.
                 Look::Fresh(None) => break,
@@ -332,6 +345,7 @@ fn contact_photo(contacts: Option<&dyn ContactPhotos>, address: &str) -> Option<
         bytes,
         kind,
         source: Source::Apple,
+        mark: None,
     })
 }
 
@@ -556,7 +570,20 @@ enum Look {
     Stale(Option<(ImageKind, Vec<u8>)>),
 }
 
-fn look(store: &Store, key: &Key) -> Look {
+/// What is kept under `key` of `source`'s picture of `subject`. A brand logo is only as
+/// recent as what is kept of its brand, which says whether it is verified.
+fn look(store: &Store, source: Source, subject: &str, key: &Key) -> Look {
+    match kept(store, key) {
+        Look::Fresh(Some(found))
+            if source == Source::Business && !crate::bimi::kept_mark(store, subject).1 =>
+        {
+            Look::Stale(Some(found))
+        }
+        look => look,
+    }
+}
+
+fn kept(store: &Store, key: &Key) -> Look {
     let now = now_ms();
     let fresh = |kept: &Kept, keep: Duration| {
         kept.at_ms <= now.saturating_add(KEEP_NONE.as_millis() as u64)
@@ -581,11 +608,21 @@ fn look(store: &Store, key: &Key) -> Look {
     }
 }
 
-fn picture_of((kind, bytes): (ImageKind, Vec<u8>), source: Source) -> Picture {
+fn picture_of(
+    store: &Store,
+    (kind, bytes): (ImageKind, Vec<u8>),
+    source: Source,
+    subject: &str,
+) -> Picture {
+    let mark = match source {
+        Source::Business => crate::bimi::kept_mark(store, subject).0,
+        _ => None,
+    };
     Picture {
         bytes,
         kind,
         source,
+        mark,
     }
 }
 
@@ -1489,7 +1526,20 @@ mod tests {
             (ImageKind::Png, Source::Business)
         );
         assert_eq!(imagesize::blob_size(&found.bytes).unwrap().width, 128);
+        assert_eq!(found.mark, None, "no certificate says whose it is");
         assert_eq!(cached(&store, &[Source::Business], &passed), Some(found));
+        // A picture kept with nothing kept of its brand (by an earlier version, which read
+        // no certificates) is asked again, and shows when nothing answers.
+        for name in store.names("brand-") {
+            store.remove(&name);
+        }
+        assert_eq!(cached(&store, &[Source::Business], &passed), None);
+        server.reply("/logo.svg", Reply::status(503));
+        assert!(
+            picture(&store, &[Source::Business], &passed)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

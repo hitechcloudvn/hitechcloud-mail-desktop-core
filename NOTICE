@@ -20,3 +20,6 @@ This modified version is not made, endorsed or supported by the Nimbra authors.
 "Nimbra" is the name of the original project. The HiTechCloud name and logo are
 trademarks of Pho Tue Software Solutions JSC; the license covers the code and grants
 no right to use these trademarks.
+
+crates/hitechcloud-mail-core/src/smime/email_roots.pem is made from certdata.txt of Mozilla's
+Network Security Services, under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/).

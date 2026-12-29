@@ -3,15 +3,17 @@
 //!
 //! - Linux: OpenSSL's default places, the distribution's bundle (`/etc/ssl/certs`). Most
 //!   distributions build it from Mozilla's list of authorities trusted for websites
-//!   (TLS server roots).
+//!   (TLS server roots). The authorities it trusts for email alone are added
+//!   (`email_roots.pem`): many that issue certificates for mail have a root of their own
+//!   for it (Sectigo, DigiCert, GlobalSign, SSL.com and others), and no such signature
+//!   would be `Trusted` without them.
 //! - macOS: the system's roots and those an administrator or the user added, less any
 //!   the user set to never trust.
 //! - Windows: the user's trusted roots.
 //! - iOS and Android: Mozilla's TLS server roots, compiled in (`webpki-root-certs`, the
 //!   ones the TLS connections trust too), as Linux effectively uses: neither system lets
 //!   an app read its trust store for this, and without any every intact signature would
-//!   be `Untrusted`. An authority Mozilla trusts only for mail is not among them, and its
-//!   signatures are `Untrusted`.
+//!   be `Untrusted`. With the ones for email alone, as on Linux.
 //!
 //! Whichever roots, `PKCS7_verify` (`cms::verify`) still holds the signer's certificate
 //! to the S/MIME signing purpose (its key usage and extended key usage), so a root
@@ -43,6 +45,7 @@ fn build() -> anyhow::Result<Option<X509Store>> {
 #[cfg_attr(test, allow(dead_code))]
 fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
     builder.set_default_paths()?;
+    add_email_roots(builder);
     Ok(true)
 }
 
@@ -89,7 +92,7 @@ fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
 #[cfg(any(target_os = "ios", target_os = "android"))]
 #[cfg_attr(test, allow(dead_code))]
 fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
-    Ok(add_mozilla_roots(builder))
+    Ok(add_mozilla_roots(builder) | add_email_roots(builder))
 }
 
 /// Adds Mozilla's roots (`webpki-root-certs`) to `builder`. Whether any was added.
@@ -100,6 +103,19 @@ fn add_mozilla_roots(builder: &mut X509StoreBuilder) -> bool {
         if let Ok(cert) = openssl::x509::X509::from_der(root.as_ref()) {
             added |= builder.add_cert(cert).is_ok();
         }
+    }
+    added
+}
+
+/// Adds the authorities Mozilla trusts for email but not for websites (`email_roots.pem`,
+/// written by `scripts/update-email-roots.py`) to `builder`. Whether any was added.
+#[cfg(any(target_os = "linux", target_os = "ios", target_os = "android", test))]
+fn add_email_roots(builder: &mut X509StoreBuilder) -> bool {
+    let roots = openssl::x509::X509::stack_from_pem(include_bytes!("email_roots.pem"));
+    let mut added = false;
+    for root in roots.unwrap_or_default() {
+        // One the system has too is refused the second time.
+        added |= builder.add_cert(root).is_ok();
     }
     added
 }
@@ -150,5 +166,32 @@ mod tests {
         // The tests' own authority (and what it issued) is not one of them.
         let ours = &super::super::tests::authority().cert;
         assert!(!verifies(&store, ours));
+    }
+
+    #[test]
+    fn the_authorities_for_email_alone_are_trusted_too() {
+        let roots = X509::stack_from_pem(include_bytes!("email_roots.pem")).unwrap();
+        assert!(roots.len() > 40, "{}", roots.len());
+        let mut websites = X509StoreBuilder::new().unwrap();
+        super::add_mozilla_roots(&mut websites);
+        let websites = websites.build();
+        let mut both = X509StoreBuilder::new().unwrap();
+        super::add_mozilla_roots(&mut both);
+        assert!(super::add_email_roots(&mut both));
+        let both = both.build();
+        let sectigo = roots
+            .iter()
+            .find(|root| {
+                root.subject_name().entries().any(|entry| {
+                    entry
+                        .data()
+                        .to_string()
+                        .is_ok_and(|name| name == "Sectigo Public Email Protection Root R46")
+                })
+            })
+            .expect("Sectigo's root for mail");
+        assert!(!verifies(&websites, sectigo), "no list for websites has it");
+        assert!(verifies(&both, sectigo));
+        assert!(!verifies(&both, &super::super::tests::authority().cert));
     }
 }

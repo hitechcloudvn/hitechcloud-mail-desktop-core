@@ -1593,7 +1593,8 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * read) is put away. `SyncResult::notify` is false for an account muted on its own
      * (`mute_account`) or in a muted Space, and for one turned off. For an account that
      * notifies only about important mail (`set_important_only`), only that is named and
-     * counted. With `Preferences::deduplicate_mail` on, an email that another account's
+     * counted. Mail with a muted label (`Settings::muted_labels`) is neither, in the inbox
+     * too. With `Preferences::deduplicate_mail` on, an email that another account's
      * notification named, or that was read there, is not named again. Mail that waits in the
      * Screener (`set_screener`) is not named nor counted. Network.
      */
@@ -2857,12 +2858,22 @@ public protocol EngineProtocol: AnyObject, Sendable {
     /**
      * Makes a Space at the end and returns its id. With no Spaces yet, a first one named
      * `first_name` ("Personal", in the app's language) is made before it, holding every
-     * account, so there are two. The name is kept as one line of at most
+     * account, so there are two (`make_space` places accounts too). The name is kept as one line of at most
      * `space_name_chars()`, trimmed; an empty one is refused (`invalid`). `icon` is the
      * app's name for it (`None`: the name's first letter); a `color` that is not one of
      * `color_palette()`'s is taken as `None`. It is not shown: `switch_space` to it. Disk.
      */
     func addSpace(firstName: String, name: String, icon: String?, color: String?) throws  -> String
+    
+    /**
+     * New Space: makes one at the end with these accounts in it, and returns its id. With no
+     * Spaces yet, the accounts left out go in a first one named `first_name` ("Personal", in
+     * the app's language), with the icon "house"; when none is left out, the new Space
+     * stands alone. The name, icon and colour are kept as `add_space` keeps them; an empty
+     * name or an unknown account is refused (`invalid`) and nothing is made. It is not
+     * shown: `switch_space` to it. Disk.
+     */
+    func makeSpace(firstName: String, name: String, icon: String?, color: String?, accountIds: [String]) throws  -> String
     
     /**
      * Moves a Space to another place in the switcher: `to` is its place after the move (0
@@ -2879,8 +2890,8 @@ public protocol EngineProtocol: AnyObject, Sendable {
     
     /**
      * Deletes a Space (no mail is touched): its accounts go to the first Space left, which
-     * is shown if it was. Down to one, there are no Spaces any more and every account is
-     * listed again. Disk.
+     * is shown if it was. With the last one, there are no Spaces any more and every account
+     * is listed again. Disk.
      */
     func removeSpace(spaceId: String) throws 
     
@@ -2903,8 +2914,8 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func spaceDefaultAccount()  -> String?
     
     /**
-     * The Spaces, in the order the switcher shows them; empty while there are fewer than
-     * two (every account is then in the one implicit Space). Memory only.
+     * The Spaces, in the order the switcher shows them; empty while there are none (every
+     * account is then in the one implicit Space). One alone holds every account. Memory only.
      */
     func spaces()  -> [Space]
     
@@ -4004,7 +4015,8 @@ open func cancelSignIn(requestId: String)  {try! rustCall() {
      * read) is put away. `SyncResult::notify` is false for an account muted on its own
      * (`mute_account`) or in a muted Space, and for one turned off. For an account that
      * notifies only about important mail (`set_important_only`), only that is named and
-     * counted. With `Preferences::deduplicate_mail` on, an email that another account's
+     * counted. Mail with a muted label (`Settings::muted_labels`) is neither, in the inbox
+     * too. With `Preferences::deduplicate_mail` on, an email that another account's
      * notification named, or that was read there, is not named again. Mail that waits in the
      * Screener (`set_screener`) is not named nor counted. Network.
      */
@@ -6593,7 +6605,7 @@ open func activeSpace() -> String  {
     /**
      * Makes a Space at the end and returns its id. With no Spaces yet, a first one named
      * `first_name` ("Personal", in the app's language) is made before it, holding every
-     * account, so there are two. The name is kept as one line of at most
+     * account, so there are two (`make_space` places accounts too). The name is kept as one line of at most
      * `space_name_chars()`, trimmed; an empty one is refused (`invalid`). `icon` is the
      * app's name for it (`None`: the name's first letter); a `color` that is not one of
      * `color_palette()`'s is taken as `None`. It is not shown: `switch_space` to it. Disk.
@@ -6607,6 +6619,28 @@ open func addSpace(firstName: String, name: String, icon: String?, color: String
         FfiConverterString.lower(name),
         FfiConverterOptionString.lower(icon),
         FfiConverterOptionString.lower(color),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * New Space: makes one at the end with these accounts in it, and returns its id. With no
+     * Spaces yet, the accounts left out go in a first one named `first_name` ("Personal", in
+     * the app's language), with the icon "house"; when none is left out, the new Space
+     * stands alone. The name, icon and colour are kept as `add_space` keeps them; an empty
+     * name or an unknown account is refused (`invalid`) and nothing is made. It is not
+     * shown: `switch_space` to it. Disk.
+     */
+open func makeSpace(firstName: String, name: String, icon: String?, color: String?, accountIds: [String])throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeHiTechCloudMailError_lift) {
+        uniffiCallStatus in
+    uniffi_hitechcloud_mail_ffi_fn_method_engine_make_space(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(firstName),
+        FfiConverterString.lower(name),
+        FfiConverterOptionString.lower(icon),
+        FfiConverterOptionString.lower(color),
+        FfiConverterSequenceString.lower(accountIds),uniffiCallStatus
     )
 })
 }
@@ -6642,8 +6676,8 @@ open func muteSpace(spaceId: String, muted: Bool)throws   {try rustCallWithError
     
     /**
      * Deletes a Space (no mail is touched): its accounts go to the first Space left, which
-     * is shown if it was. Down to one, there are no Spaces any more and every account is
-     * listed again. Disk.
+     * is shown if it was. With the last one, there are no Spaces any more and every account
+     * is listed again. Disk.
      */
 open func removeSpace(spaceId: String)throws   {try rustCallWithError(FfiConverterTypeHiTechCloudMailError_lift) {
         uniffiCallStatus in
@@ -6695,8 +6729,8 @@ open func spaceDefaultAccount() -> String?  {
 }
     
     /**
-     * The Spaces, in the order the switcher shows them; empty while there are fewer than
-     * two (every account is then in the one implicit Space). Memory only.
+     * The Spaces, in the order the switcher shows them; empty while there are none (every
+     * account is then in the one implicit Space). One alone holds every account. Memory only.
      */
 open func spaces() -> [Space]  {
     return try!  FfiConverterSequenceTypeSpace.lift(try! rustCall() {
@@ -9043,7 +9077,7 @@ public struct BackupReview: Equatable, Hashable {
     public var missing: [String]
     /**
      * How many Spaces the file brings, replacing the device's ("Its 3 Spaces replace
-     * yours."); 0 when it has fewer than two, and the device's are left as they are.
+     * yours."); 0 when it has none, and the device's are left as they are.
      */
     public var spaces: UInt32
     /**
@@ -9092,7 +9126,7 @@ public struct BackupReview: Equatable, Hashable {
          */missing: [String], 
         /**
          * How many Spaces the file brings, replacing the device's ("Its 3 Spaces replace
-         * yours."); 0 when it has fewer than two, and the device's are left as they are.
+         * yours."); 0 when it has none, and the device's are left as they are.
          */spaces: UInt32 = UInt32(0), 
         /**
          * How many of the file's notes cannot be read (damaged, or another version's): they are
@@ -14156,13 +14190,23 @@ public struct SenderPicture: Equatable, Hashable {
     public var bytes: Data
     public var kind: ImageKind
     public var source: AvatarSourceId
+    /**
+     * Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+     * for mail that passed its sender's check): show the sender as verified.
+     */
+    public var mark: VerifiedMark?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(bytes: Data, kind: ImageKind, source: AvatarSourceId) {
+    public init(bytes: Data, kind: ImageKind, source: AvatarSourceId, 
+        /**
+         * Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+         * for mail that passed its sender's check): show the sender as verified.
+         */mark: VerifiedMark? = nil) {
         self.bytes = bytes
         self.kind = kind
         self.source = source
+        self.mark = mark
     }
 
     
@@ -14183,7 +14227,8 @@ public struct FfiConverterTypeSenderPicture: FfiConverterRustBuffer {
             try SenderPicture(
                 bytes: FfiConverterData.read(from: &buf), 
                 kind: FfiConverterTypeImageKind.read(from: &buf), 
-                source: FfiConverterTypeAvatarSourceId.read(from: &buf)
+                source: FfiConverterTypeAvatarSourceId.read(from: &buf), 
+                mark: FfiConverterOptionTypeVerifiedMark.read(from: &buf)
         )
     }
 
@@ -14191,6 +14236,7 @@ public struct FfiConverterTypeSenderPicture: FfiConverterRustBuffer {
         FfiConverterData.write(value.bytes, into: &buf)
         FfiConverterTypeImageKind.write(value.kind, into: &buf)
         FfiConverterTypeAvatarSourceId.write(value.source, into: &buf)
+        FfiConverterOptionTypeVerifiedMark.write(value.mark, into: &buf)
     }
 }
 
@@ -15706,6 +15752,90 @@ public func FfiConverterTypeUnsentReport_lift(_ buf: RustBuffer) throws -> Unsen
 #endif
 @Sendable public func FfiConverterTypeUnsentReport_lower(_ value: UnsentReport) -> RustBuffer {
     return FfiConverterTypeUnsentReport.lower(value)
+}
+
+
+/**
+ * Whose a brand logo is, as the certificate that proves it says (a Verified Mark
+ * Certificate): an authority checked the organisation, its domain and its trademark.
+ */
+public struct VerifiedMark: Equatable, Hashable {
+    public var organisation: String
+    /**
+     * The domain it was checked for.
+     */
+    public var domain: String
+    /**
+     * The authority that checked it.
+     */
+    public var issuer: String
+    /**
+     * When the certificate expires, in ms since 1970.
+     */
+    public var expiresMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(organisation: String, 
+        /**
+         * The domain it was checked for.
+         */domain: String, 
+        /**
+         * The authority that checked it.
+         */issuer: String, 
+        /**
+         * When the certificate expires, in ms since 1970.
+         */expiresMs: Int64) {
+        self.organisation = organisation
+        self.domain = domain
+        self.issuer = issuer
+        self.expiresMs = expiresMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension VerifiedMark: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVerifiedMark: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VerifiedMark {
+        return
+            try VerifiedMark(
+                organisation: FfiConverterString.read(from: &buf), 
+                domain: FfiConverterString.read(from: &buf), 
+                issuer: FfiConverterString.read(from: &buf), 
+                expiresMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: VerifiedMark, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.organisation, into: &buf)
+        FfiConverterString.write(value.domain, into: &buf)
+        FfiConverterString.write(value.issuer, into: &buf)
+        FfiConverterInt64.write(value.expiresMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVerifiedMark_lift(_ buf: RustBuffer) throws -> VerifiedMark {
+    return try FfiConverterTypeVerifiedMark.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeVerifiedMark_lower(_ value: VerifiedMark) -> RustBuffer {
+    return FfiConverterTypeVerifiedMark.lower(value)
 }
 
 
@@ -22329,6 +22459,30 @@ fileprivate struct FfiConverterOptionTypeTimeOfDay: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeVerifiedMark: FfiConverterRustBuffer {
+    typealias SwiftType = VerifiedMark?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeVerifiedMark.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeVerifiedMark.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDiscovery: FfiConverterRustBuffer {
     typealias SwiftType = Discovery?
 
@@ -24757,7 +24911,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_cancel_sign_in() != 63756) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() != 59276) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() != 42716) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_chosen_account_picture() != 31719) {
@@ -25222,7 +25376,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_active_space() != 39003) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() != 64507) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() != 64907) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_make_space() != 55761) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_move_space() != 57045) {
@@ -25231,7 +25388,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_mute_space() != 15070) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() != 12945) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() != 26373) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_account_space() != 18705) {
@@ -25243,7 +25400,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_space_default_account() != 40156) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() != 47028) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() != 56787) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_switch_space() != 52032) {

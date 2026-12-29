@@ -1337,6 +1337,34 @@ pub struct SenderPicture {
     pub bytes: Vec<u8>,
     pub kind: ImageKind,
     pub source: AvatarSourceId,
+    /// Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+    /// for mail that passed its sender's check): show the sender as verified.
+    #[uniffi(default = None)]
+    pub mark: Option<VerifiedMark>,
+}
+
+/// Whose a brand logo is, as the certificate that proves it says (a Verified Mark
+/// Certificate): an authority checked the organisation, its domain and its trademark.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VerifiedMark {
+    pub organisation: String,
+    /// The domain it was checked for.
+    pub domain: String,
+    /// The authority that checked it.
+    pub issuer: String,
+    /// When the certificate expires, in ms since 1970.
+    pub expires_ms: i64,
+}
+
+impl From<hitechcloud_mail_core::bimi::VerifiedMark> for VerifiedMark {
+    fn from(mark: hitechcloud_mail_core::bimi::VerifiedMark) -> Self {
+        VerifiedMark {
+            organisation: mark.organisation,
+            domain: mark.domain,
+            issuer: mark.issuer,
+            expires_ms: mark.expires_ms,
+        }
+    }
 }
 
 /// Whose picture `Engine::cached_sender_pictures` looks for, and at what size.
@@ -1432,6 +1460,7 @@ impl From<avatars::Picture> for SenderPicture {
             bytes: picture.bytes,
             kind: picture.kind.into(),
             source: picture.source.into(),
+            mark: picture.mark.map(VerifiedMark::from),
         }
     }
 }

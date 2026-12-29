@@ -4,6 +4,148 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.140-hitechcloud.1] - 2026-12-29
+
+### Breaking
+
+- `avatars::Picture` has `mark`, so code that builds a `Picture` must fill it. `SenderPicture` has it too in Swift and Kotlin, with a default.
+
+### Added
+
+- **Verified brand logos.** A brand logo whose BIMI record names a Verified Mark Certificate comes with whose it is (`bimi::VerifiedMark`: the organisation, its domain, the authority that checked them), so the apps can mark the sender as verified, as Gmail does. The certificate must lead to DigiCert's, GlobalSign's or SSL.com's root for marks, be in date, be for brand logos and for the sender's domain, and be for a registered or a government's mark; the logo shown is then the one inside it. A certificate for a mark that is only in use shows its logo with no mark. Whether a certificate was revoked is not checked.
+
+### Fixed
+
+- **S/MIME signatures from authorities for email are trusted on Linux, iOS and Android.** Only the authorities for websites were, so a valid signature from a root made for mail (Sectigo, DigiCert, GlobalSign, SSL.com, Entrust and others) read as not verified. The 52 that Mozilla trusts for email alone are built in (`scripts/update-email-roots.py` writes them).
+
+### Changed
+
+- What the engine writes to its log no longer has a message's UID or its folder's UIDVALIDITY.
+<!-- hitechcloud:keep -->
+- Merged Nimbra core up to v0.1.140 (nimbra-mail/core, commit 8dc4e85).
+<!-- /hitechcloud:keep -->
+
+## [0.1.140] - 2026-12-29
+
+### Breaking
+
+- `query::What` has `Word`, `List`, `DeliveredTo`, `Larger` and `Smaller`, so an exhaustive `match` on it must take them in, and `mail::Message` has `list` (its List-Id) and `size`, so code that builds a `Message` must fill them.
+
+### Added
+
+- **Brackets in searches and filters.** `( )` keeps words together and `{ }` finds any of them, and a key or a `-` before either goes to each word in it: `subject:(a b)`, `-{a b}`. A search that comes to more than 64 groups is an error. Thanks, [kwinchester531](https://github.com/kwinchester531).
+- **`list:`, `deliveredto:`, `larger:` (or `size:`), `smaller:` and `+word` on every account**, not only Gmail, and in filters. `+word` is that word whole in kept mail and filters; IMAP and JMAP servers also find words that start with it. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+### Fixed
+
+- **Pictures embedded in an email show when their sender labels them wrongly.** A picture inside the message (`cid:`) showed only when it was labelled PNG, JPEG, GIF or WebP, so a biller's logo sent as `application/octet-stream`, or a photo as `image/jpg`, was missing. It is now told by its bytes. Kept mail with a picture left out is fetched again once. Thanks, El_Duderito (Discord), for the report.
+
+## [0.1.139] - 2026-12-29
+
+### Breaking
+
+- `mail::Summary` and `listing::Row` have `proof` (`mail::Proof`, the latest message's), and `scam::teaches` takes it, so code that builds a `Summary` or calls `teaches` must take it in. The Swift and Kotlin APIs are unchanged.
+
+### Fixed
+
+- **Your own replies stay in Sent when you file a conversation (IMAP).** Moving a conversation to a folder, or giving it a label, also put a copy of each reply you had sent in it, and of a draft, into that folder. Only the mail you received goes there now, and the folder still lists the conversation with your replies. Your own message is still filed when it is all that would be: a conversation of nothing else, or one message acted on alone. A copy an earlier version left in a folder stays with its conversation when it moves to another ([desktop#1561](https://github.com/hitechcloudvn/hitechcloud-mail-desktop/issues/1561)). Thanks, [corentinclichy](https://github.com/corentinclichy).
+- **Your own replies stay in Sent when a conversation comes back to the inbox (IMAP).** Once a conversation had been moved to a folder or given a label, undoing the move, or bringing it back from Done or a snooze, also put a copy of each reply you had sent in it into the inbox. A message counted as your own only while all its copies were in Sent or Drafts, and the copy in the folder ended that. It now counts as yours with a copy in Sent or Drafts, unless it also arrived: it is in the inbox or Archive, or is addressed to the account. Your own replies are no longer copied into Archive either when a change names it. Thanks, [kurrat](https://github.com/kurrat).
+- **Senders become familiar where the provider writes no DMARC result.** The history of senders (`scam::teaches`) learnt only from mail that passed DMARC, so on a server that records DKIM and SPF but not DMARC, no sender was ever known, and a shop that had written for years still got "You don't usually get email from". Mail that didn't fail now also counts when the account's own provider says DKIM or SPF passed for the From address's organisation (`Proof::Sender`), as DMARC asks. It is not marked verified anywhere else. Over IMAP, mail indexed before is read again once, newest first, a hundred messages of a folder at a look, but not in Sent, Drafts, Trash and Junk ([#422](https://github.com/hitechcloudvn/hitechcloud-mail-desktop-core/issues/422)). Thanks, [kwinchester531](https://github.com/kwinchester531).
+- **A reply begun in Zoho Mail keeps its signature over the quote.** A draft another app wrote, whose quote has no block of a known kind, was taken as all the user's own words, so a signature went under the quoted message. `composing::draft_parts` now splits it where the reader folds it: what was written, its signature, then the quote. Zoho's "---- On … wrote ----" is folded in the reader too. Thanks, [corentinclichy](https://github.com/corentinclichy).
+- **Fewer notifications among the newsletters (IMAP, JMAP).** A service that sends its notices as it sends its offers, in bulk, had them all filed in Newsletters. A subject about a transfer, an address to confirm, a sign-in link, a contract signed, a deposit or new terms now puts the message in Notifications, as an order or a receipt does. So does a sender's address made for notices (`notifications@`, `alerts@`, `billing@`, `security@`), which are filed with a list's mail, so they are not Important. A subject that sells still keeps the message in Newsletters. Mail already in the inbox is sorted again once. Thanks, [corentinclichy](https://github.com/corentinclichy).
+
+## [0.1.138] - 2026-12-29
+
+### Fixed
+
+- **A sync with many changes finishes.** `mailstore::sync` reads and keeps the changed conversations ten at a time, and one cut short goes on where it stopped. It started over each time, so an account with more changes than one check has the time for (a Gmail account opened after hours away, or held back by Gmail's rate limit) never caught up, and its background download waited behind it.
+
+## [0.1.137] - 2026-12-29
+
+### Added
+
+- **Notes follow their conversations.** `notes::follow` moves the private notes on conversations that have another id now (`Provider::threads_now`, over IMAP) to it, so they stay on their rows. The Swift and Kotlin engines do it at each mailbox refresh; a Rust app calls it after a check.
+- `mail::TooLarge` says that a message is larger than the engine reads, where it was `MayHaveArrived` ("check your connection"). Asking again gives the same.
+
+### Fixed
+
+- **Gmail conversations over 10 MB open.** They failed as if the connection had, each time. A conversation is now read in one answer up to 32 MB, and past that one message at a time. The background download keeps them too.
+- **Inbox mail kept before 0.1.134 is checked for scams in full.** It was kept without the checks on where it came from (`Header::proof` and `on_list`), so `scam::check` could weigh it only by half. Once everything else is kept, the fill reads those inbox conversations again, once, newest first. What is kept stays until its new copy is here, so nothing is missing offline meanwhile. Other mailboxes are left as they are. Thanks, [kwinchester531](https://github.com/kwinchester531).
+- **Gmail over IMAP groups conversations as Gmail does**, by its own conversation number (`X-GM-THRID`). They were grouped by the messages' headers, so mail Gmail keeps together, such as notifications with the same subject, was listed as separate conversations, and some it keeps apart as one. Mail indexed before is grouped again once, at the next check. A conversation made of several opens by any id they had, and a change still waiting under one of those ids is made only to the messages it had. Thanks, [quer3q](https://github.com/quer3q).
+- **A look at an IMAP account that changes more than its feed holds** (5000) now expires the feed (`HistoryExpired`), so the lists are read afresh. Its first changes were left out without a word.
+
+## [0.1.136] - 2026-12-28
+
+### Added
+
+- `MailStore::subscriptions`: the senders of the newsletters and offers kept, with how many of their messages were opened (`note_opened_soon`, for the messages shown in full, counted from `opens_since`), how to leave them, and what is still in the inbox. `is_list_suspect` says whether the message that tells how is one the reader warns about. Mail kept before is put in its index by the background fill (`settle_lists`). Thanks, [corentinclichy](https://github.com/corentinclichy).
+
+### Fixed
+
+- A list preview built from the message itself (IMAP) stops before the sender's signature: at the `-- ` line in plain text, and at the element that HiTechCloud Mail, Gmail, Thunderbird, Outlook and Zoho mark it with in HTML. A signature inside a quote cuts nothing, and a message that is only a signature still shows it. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+## [0.1.135] - 2026-12-28
+
+### Breaking
+
+- `notifying::new_important_mail` takes the account's muted labels as its last argument (`Settings::muted_labels_of`; an empty set for none). The Swift and Kotlin APIs are unchanged. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+### Added
+
+- **Labels and folders whose new mail never notifies.** `Settings::mute_label`, `is_label_muted` and `muted_labels_of` keep them for each account, and `notifying::told` says whether a conversation notifies: never with a muted label, in the inbox too. Unread counts and badges are unchanged. `Engine::check_for_changes` follows them, renaming a label or folder keeps its mute, and backups carry them. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+## [0.1.134] - 2026-12-27
+
+### Breaking
+
+- `mail::Message` and `listing::Header` have four new fields, `signers`, `enforced`, `proof` and `on_list`: Rust code that builds them must set them. The Swift and Kotlin APIs are unchanged. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+### Added
+
+- **Warnings about scam and look-alike mail, worked out on the device.** `scam::check` weighs a message against itself and the senders the account already has mail from, with no list of brands and no network: `Strong` for a disguise, `Quiet` for what an honest sender rarely does. It never says that a message is safe. `Provider` gains `senders`, `trust_sender`, `report_sender`, `unreport_sender` and `learn_kept`. What is learnt is kept in the account's encrypted store, and clearing the kept mail forgets it, except the senders the user trusted or reported. An older version drops those choices when it next saves the contacts. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+### Changed
+
+- The mail store no longer plans the same query again for each conversation (SQLite's query planner stability guarantee is on). In a test with 15 accounts, a first sync took about 16% less time and a third less processor time, and reading a conversation from the store about 40% less time.
+- A DMARC result for a company's domain now also counts for mail from its subdomains, as Gmail writes it. Mail that Microsoft judged genuine itself (`compauth=pass`) no longer counts as failed when forwarding broke its DMARC. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+### Fixed
+
+- A sender whose name has a comma and no quotes around it (`Park, Jane <jane@acme.com>`) keeps their address. Thanks, [kwinchester531](https://github.com/kwinchester531).
+
+## [0.1.133] - 2026-12-27
+
+### Added
+
+- `Backfill::start_eager` fills an IMAP account whose host sets no limit without pausing between steps, and fetches the next messages while the last are written. After a slow-down or a lost connection it goes at the usual pace for ten minutes. `start` and `start_adaptive` keep their pace.
+- **New Space, the same in every app.** `Settings::make_space` and, in the Swift and Kotlin API, `Engine::make_space` make a Space with its accounts in one call. The first one made comes with "Personal" only for the accounts left out of it, and stands alone when there are none. Thanks, [corentinclichy](https://github.com/corentinclichy).
+
+### Changed
+
+- The background download over IMAP asks for many messages at once and lists older mail in larger batches, with far fewer round trips, and lets other work use its connection between requests.
+- Older mail is kept with less work: what search needs is made ready before the database is written, and the background fill's messages are written behind everything else, so lists and changes no longer queue behind them.
+- Accounts filling side by side no longer wait on each other for SQLite's count of the memory it uses, which is now off.
+
+### Fixed
+
+- A folder renumbered by the server during the background download could leave a conversation with another message's text.
+- A flag changed while older messages were being indexed could be lost.
+- Indexing a large mailbox no longer fills the change feed, which made every mailbox be listed again.
+- A refused extra connection, or Cyrus's limit on open connections, no longer signs the account out.
+- The background fill no longer says it is done while conversations are still to come, and a busy account no longer makes it pass conversations over until its next run.
+- Pausing the fill no longer cuts short the wait a server asked for.
+- Messages that arrived before an error, a pause or a lost connection are kept, not always downloaded again, and cut-off answers count towards the daily limit.
+- After the first download, the files of all kept mail are no longer read a second time.
+- Mail kept after "clear kept mail" is no longer dropped and downloaded again the next time the app opens.
+- A draft saved again while the background fill was downloading it is no longer kept with its old text.
+- A conversation listed before its oldest message was found no longer loses its downloaded text at the next sync (`start_eager`).
+- A preview made longer after the download no longer makes an IMAP conversation lose its downloaded text.
+- Conversations in a folder the server renumbers during the background download are asked for again in the same run (`start_eager`).
+- Short or empty previews are filled in while older mail is still downloading, and those a lost connection interrupted are tried again.
+- A server that never gives older messages by their position no longer stops an IMAP folder's older mail from being found.
+- A mail server that sends far more than it announced can no longer fill the memory: one answer is read up to 256 MiB.
+- **Deleting a Space no longer deletes the only other one.** One Space can now stand alone, with every account in it: `Settings::spaces_on` is true from one, `remove_space` clears the Spaces only with the last, and a settings backup carries a lone Space. In the Swift and Kotlin API, `Engine::spaces` can now list a single one. Thanks, [corentinclichy](https://github.com/corentinclichy).
+
 ## [0.1.132-hitechcloud.2] - 2026-12-27
 
 ### Added
