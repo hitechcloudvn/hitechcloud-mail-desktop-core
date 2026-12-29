@@ -16,9 +16,11 @@
 #      or Kotlin bindings differ from the committed ones
 #   6. points Package.swift's releaseURL and releaseChecksum at this release
 #   7. commits "chore(release): v<version>" (CHANGELOG.md, Package.swift, the crates'
-#      Cargo.toml and Cargo.lock), tags v<version>, pushes both
+#      Cargo.toml and Cargo.lock), tags v<version>, pushes the tag: main takes changes only
+#      through a pull request, and the apps read a release by its tag
 #   8. publishes the GitHub Release with both zips and the changelog section as its notes,
 #      then downloads them back and checks their checksums
+#   9. pushes the release commit as release/v<version>, for a pull request into main
 # --dry-run does steps 1 to 6 and puts the versions and Package.swift back: nothing is
 # committed, tagged, pushed or published. docs/releasing.md has the details.
 set -euo pipefail
@@ -39,7 +41,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) fail "Unknown option: $arg" ;;
     *) [ -z "$VERSION" ] || fail "One version only."; VERSION="$arg" ;;
   esac
@@ -293,7 +295,7 @@ git add CHANGELOG.md "${RELEASE_FILES[@]}"
 git commit --quiet -m "chore(release): $TAG"
 RESTORE=0
 git tag -a "$TAG" -m "hitechcloud-mail-core $VERSION"
-git push --quiet origin main
+# Only the tag, which carries the commit: main's ruleset refuses a direct push.
 git push --quiet origin "$TAG"
 
 # 8. Publish, then check what GitHub serves.
@@ -315,6 +317,14 @@ PUBLISHED_ANDROID="$(shasum -a 256 "$WORK/download/$ANDROID_ASSET" | cut -d' ' -
 [ "$PUBLISHED_ANDROID" = "$ANDROID_CHECKSUM" ] || fail "The published $ANDROID_ASSET ($PUBLISHED_ANDROID) isn't the one built ($ANDROID_CHECKSUM).
 Don't move the tag: fix it and release the next patch version."
 echo "The published $ANDROID_ASSET matches ($ANDROID_CHECKSUM)."
+
+# 9. The release commit, for main.
+BRANCH="release/$TAG"
+say "Pushing $BRANCH"
+git push --quiet origin "HEAD:refs/heads/$BRANCH" \
+  || fail "$TAG is released, but $BRANCH couldn't be pushed. Push it by hand: git push origin '$TAG^{commit}:refs/heads/$BRANCH'"
+echo "Open its pull request into main, titled \"chore(release): $TAG\":"
+echo "  https://github.com/$REPO/compare/main...$BRANCH?expand=1"
 
 say "Released $TAG"
 gh release view "$TAG" --repo "$REPO" --json url -q .url

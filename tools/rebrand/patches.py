@@ -167,7 +167,7 @@ def core(root: Path):
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::notice::No RELEASE_TOKEN: the workflow's own token pushes the release commit and tag."
+            echo "::notice::No RELEASE_TOKEN: the workflow's own token pushes the tag and the release branch."
           fi
 ''')
     edit(root, wf, "token: ${{ secrets.RELEASE_TOKEN }}",
