@@ -2513,7 +2513,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_cancel_sign_in() and 0xFFFF) != 63756) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() and 0xFFFF) != 19880) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() and 0xFFFF) != 42716) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_chosen_account_picture() and 0xFFFF) != 31719) {
@@ -2978,10 +2978,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_active_space() and 0xFFFF) != 39003) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() and 0xFFFF) != 43122) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() and 0xFFFF) != 64907) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_make_space() and 0xFFFF) != 15034) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_make_space() and 0xFFFF) != 55761) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_move_space() and 0xFFFF) != 57045) {
@@ -2990,7 +2990,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_mute_space() and 0xFFFF) != 15070) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() and 0xFFFF) != 63433) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() and 0xFFFF) != 26373) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_account_space() and 0xFFFF) != 18705) {
@@ -3002,7 +3002,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_space_default_account() and 0xFFFF) != 40156) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() and 0xFFFF) != 8312) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() and 0xFFFF) != 56787) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_switch_space() and 0xFFFF) != 52032) {
@@ -17715,6 +17715,12 @@ data class SenderPicture (
     var `kind`: ImageKind
     , 
     var `source`: AvatarSourceId
+    , 
+    /**
+     * Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+     * for mail that passed its sender's check): show the sender as verified.
+     */
+    var `mark`: VerifiedMark? = null 
     
 ){
     
@@ -17734,19 +17740,22 @@ public object FfiConverterTypeSenderPicture: FfiConverterRustBuffer<SenderPictur
             FfiConverterByteArray.read(buf),
             FfiConverterTypeImageKind.read(buf),
             FfiConverterTypeAvatarSourceId.read(buf),
+            FfiConverterOptionalTypeVerifiedMark.read(buf),
         )
     }
 
     override fun allocationSize(value: SenderPicture) = (
             FfiConverterByteArray.allocationSize(value.`bytes`) +
             FfiConverterTypeImageKind.allocationSize(value.`kind`) +
-            FfiConverterTypeAvatarSourceId.allocationSize(value.`source`)
+            FfiConverterTypeAvatarSourceId.allocationSize(value.`source`) +
+            FfiConverterOptionalTypeVerifiedMark.allocationSize(value.`mark`)
     )
 
     override fun write(value: SenderPicture, buf: ByteBuffer) {
             FfiConverterByteArray.write(value.`bytes`, buf)
             FfiConverterTypeImageKind.write(value.`kind`, buf)
             FfiConverterTypeAvatarSourceId.write(value.`source`, buf)
+            FfiConverterOptionalTypeVerifiedMark.write(value.`mark`, buf)
     }
 }
 
@@ -18872,6 +18881,67 @@ public object FfiConverterTypeUnsentReport: FfiConverterRustBuffer<UnsentReport>
             FfiConverterSequenceTypeOutgoingSend.write(value.`toSend`, buf)
             FfiConverterSequenceTypeMovedToDrafts.write(value.`movedToDrafts`, buf)
             FfiConverterBoolean.write(value.`incomplete`, buf)
+    }
+}
+
+
+
+/**
+ * Whose a brand logo is, as the certificate that proves it says (a Verified Mark
+ * Certificate): an authority checked the organisation, its domain and its trademark.
+ */
+data class VerifiedMark (
+    var `organisation`: kotlin.String
+    , 
+    /**
+     * The domain it was checked for.
+     */
+    var `domain`: kotlin.String
+    , 
+    /**
+     * The authority that checked it.
+     */
+    var `issuer`: kotlin.String
+    , 
+    /**
+     * When the certificate expires, in ms since 1970.
+     */
+    var `expiresMs`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeVerifiedMark: FfiConverterRustBuffer<VerifiedMark> {
+    override fun read(buf: ByteBuffer): VerifiedMark {
+        return VerifiedMark(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: VerifiedMark) = (
+            FfiConverterString.allocationSize(value.`organisation`) +
+            FfiConverterString.allocationSize(value.`domain`) +
+            FfiConverterString.allocationSize(value.`issuer`) +
+            FfiConverterLong.allocationSize(value.`expiresMs`)
+    )
+
+    override fun write(value: VerifiedMark, buf: ByteBuffer) {
+            FfiConverterString.write(value.`organisation`, buf)
+            FfiConverterString.write(value.`domain`, buf)
+            FfiConverterString.write(value.`issuer`, buf)
+            FfiConverterLong.write(value.`expiresMs`, buf)
     }
 }
 
@@ -24927,6 +24997,38 @@ public object FfiConverterOptionalTypeTimeOfDay: FfiConverterRustBuffer<TimeOfDa
         } else {
             buf.put(1)
             FfiConverterTypeTimeOfDay.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeVerifiedMark: FfiConverterRustBuffer<VerifiedMark?> {
+    override fun read(buf: ByteBuffer): VerifiedMark? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeVerifiedMark.read(buf)
+    }
+
+    override fun allocationSize(value: VerifiedMark?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeVerifiedMark.allocationSize(value)
+        }
+    }
+
+    override fun write(value: VerifiedMark?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeVerifiedMark.write(value, buf)
         }
     }
 }

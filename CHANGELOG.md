@@ -4,6 +4,26 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.140-hitechcloud.1] - 2026-12-29
+
+### Breaking
+
+- `avatars::Picture` has `mark`, so code that builds a `Picture` must fill it. `SenderPicture` has it too in Swift and Kotlin, with a default.
+
+### Added
+
+- **Verified brand logos.** A brand logo whose BIMI record names a Verified Mark Certificate comes with whose it is (`bimi::VerifiedMark`: the organisation, its domain, the authority that checked them), so the apps can mark the sender as verified, as Gmail does. The certificate must lead to DigiCert's, GlobalSign's or SSL.com's root for marks, be in date, be for brand logos and for the sender's domain, and be for a registered or a government's mark; the logo shown is then the one inside it. A certificate for a mark that is only in use shows its logo with no mark. Whether a certificate was revoked is not checked.
+
+### Fixed
+
+- **S/MIME signatures from authorities for email are trusted on Linux, iOS and Android.** Only the authorities for websites were, so a valid signature from a root made for mail (Sectigo, DigiCert, GlobalSign, SSL.com, Entrust and others) read as not verified. The 52 that Mozilla trusts for email alone are built in (`scripts/update-email-roots.py` writes them).
+
+### Changed
+
+<!-- hitechcloud:keep -->
+- Merged Nimbra core up to v0.1.140 (nimbra-mail/core, commit 8dc4e85).
+<!-- /hitechcloud:keep -->
+
 ## [0.1.140] - 2026-12-29
 
 ### Breaking

@@ -14190,13 +14190,23 @@ public struct SenderPicture: Equatable, Hashable {
     public var bytes: Data
     public var kind: ImageKind
     public var source: AvatarSourceId
+    /**
+     * Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+     * for mail that passed its sender's check): show the sender as verified.
+     */
+    public var mark: VerifiedMark?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(bytes: Data, kind: ImageKind, source: AvatarSourceId) {
+    public init(bytes: Data, kind: ImageKind, source: AvatarSourceId, 
+        /**
+         * Whose the brand logo was verified to be (`AvatarSourceId.business` only, and so only
+         * for mail that passed its sender's check): show the sender as verified.
+         */mark: VerifiedMark? = nil) {
         self.bytes = bytes
         self.kind = kind
         self.source = source
+        self.mark = mark
     }
 
     
@@ -14217,7 +14227,8 @@ public struct FfiConverterTypeSenderPicture: FfiConverterRustBuffer {
             try SenderPicture(
                 bytes: FfiConverterData.read(from: &buf), 
                 kind: FfiConverterTypeImageKind.read(from: &buf), 
-                source: FfiConverterTypeAvatarSourceId.read(from: &buf)
+                source: FfiConverterTypeAvatarSourceId.read(from: &buf), 
+                mark: FfiConverterOptionTypeVerifiedMark.read(from: &buf)
         )
     }
 
@@ -14225,6 +14236,7 @@ public struct FfiConverterTypeSenderPicture: FfiConverterRustBuffer {
         FfiConverterData.write(value.bytes, into: &buf)
         FfiConverterTypeImageKind.write(value.kind, into: &buf)
         FfiConverterTypeAvatarSourceId.write(value.source, into: &buf)
+        FfiConverterOptionTypeVerifiedMark.write(value.mark, into: &buf)
     }
 }
 
@@ -15740,6 +15752,90 @@ public func FfiConverterTypeUnsentReport_lift(_ buf: RustBuffer) throws -> Unsen
 #endif
 @Sendable public func FfiConverterTypeUnsentReport_lower(_ value: UnsentReport) -> RustBuffer {
     return FfiConverterTypeUnsentReport.lower(value)
+}
+
+
+/**
+ * Whose a brand logo is, as the certificate that proves it says (a Verified Mark
+ * Certificate): an authority checked the organisation, its domain and its trademark.
+ */
+public struct VerifiedMark: Equatable, Hashable {
+    public var organisation: String
+    /**
+     * The domain it was checked for.
+     */
+    public var domain: String
+    /**
+     * The authority that checked it.
+     */
+    public var issuer: String
+    /**
+     * When the certificate expires, in ms since 1970.
+     */
+    public var expiresMs: Int64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(organisation: String, 
+        /**
+         * The domain it was checked for.
+         */domain: String, 
+        /**
+         * The authority that checked it.
+         */issuer: String, 
+        /**
+         * When the certificate expires, in ms since 1970.
+         */expiresMs: Int64) {
+        self.organisation = organisation
+        self.domain = domain
+        self.issuer = issuer
+        self.expiresMs = expiresMs
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension VerifiedMark: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeVerifiedMark: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> VerifiedMark {
+        return
+            try VerifiedMark(
+                organisation: FfiConverterString.read(from: &buf), 
+                domain: FfiConverterString.read(from: &buf), 
+                issuer: FfiConverterString.read(from: &buf), 
+                expiresMs: FfiConverterInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: VerifiedMark, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.organisation, into: &buf)
+        FfiConverterString.write(value.domain, into: &buf)
+        FfiConverterString.write(value.issuer, into: &buf)
+        FfiConverterInt64.write(value.expiresMs, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeVerifiedMark_lift(_ buf: RustBuffer) throws -> VerifiedMark {
+    return try FfiConverterTypeVerifiedMark.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeVerifiedMark_lower(_ value: VerifiedMark) -> RustBuffer {
+    return FfiConverterTypeVerifiedMark.lower(value)
 }
 
 
@@ -22363,6 +22459,30 @@ fileprivate struct FfiConverterOptionTypeTimeOfDay: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeVerifiedMark: FfiConverterRustBuffer {
+    typealias SwiftType = VerifiedMark?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeVerifiedMark.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeVerifiedMark.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeDiscovery: FfiConverterRustBuffer {
     typealias SwiftType = Discovery?
 
@@ -24791,7 +24911,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_cancel_sign_in() != 63756) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() != 19880) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_check_for_changes() != 42716) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_chosen_account_picture() != 31719) {
@@ -25256,10 +25376,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_active_space() != 39003) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() != 43122) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_add_space() != 64907) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_make_space() != 15034) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_make_space() != 55761) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_move_space() != 57045) {
@@ -25268,7 +25388,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_mute_space() != 15070) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() != 63433) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_remove_space() != 26373) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_account_space() != 18705) {
@@ -25280,7 +25400,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_space_default_account() != 40156) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() != 8312) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_spaces() != 56787) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_switch_space() != 52032) {

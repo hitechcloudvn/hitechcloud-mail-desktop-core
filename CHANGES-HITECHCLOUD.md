@@ -21,6 +21,12 @@ Rebranded as HiTechCloud Mail. The engine's behaviour is upstream's; only names 
 5. Releases: GitHub-hosted runners instead of Blacksmith; the release workflow accepts versions like `0.1.132-hitechcloud.1` and runs with the workflow's token when no `RELEASE_TOKEN` is set.
 6. Added NOTICE, this file and tools/rebrand/.
 
+## 2026-12-29: 0.1.140-hitechcloud.1
+
+1. Merged upstream core up to `v0.1.140` (commit `8dc4e85`, 2026-12-29).
+2. Added verified brand logos: `bimi/mark.rs` checks the Verified Mark Certificate a BIMI record names, against the roots in `bimi/roots.pem` (DigiCert, GlobalSign, SSL.com, each taken from its authority's own server).
+3. Added the authorities Mozilla trusts for email alone to S/MIME on Linux, iOS and Android: `smime/email_roots.pem`, from NSS's certdata.txt (MPL 2.0), written by `scripts/update-email-roots.py`.
+
 ## Keeping up with upstream
 
 ```sh
