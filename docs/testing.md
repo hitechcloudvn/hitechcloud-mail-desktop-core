@@ -10,7 +10,7 @@ mailbox or the Keychain (the FFI tests use an in-memory one and a temporary fold
 ## Live tests
 
 To check SMTP acceptance and IMAP filing separately with the local servers below, run
-`cargo test -p hitechcloud-mail-core --lib live_missing_sent -- --ignored` with `HITECHCLOUD_MAIL_TEST_CA` set.
+`cargo test -p hitechcloud-mail-core --lib live_missing_sent -- --ignored` with `HITECHCLOUD_MAIL_TEST_CA` and `HITECHCLOUD_MAIL_TEST_PASSWORD` set.
 For the scheduled and interrupted cases, also run the filters `live_scheduled_draft_recovers`
 and `live_interrupted_after_smtp_acceptance`. Each should add one message to Mailpit.
 
@@ -113,7 +113,7 @@ docker run -d --name hitechcloud-mail-mailpit -p 127.0.0.1:10587:1025 -v "$PWD/c
 **4. Run them**, from this repository, pointing at your test CA (only debug builds read `HITECHCLOUD_MAIL_TEST_CA`):
 
 ```sh
-HITECHCLOUD_MAIL_TEST_CA=~/hitechcloud-mail-mailtest/certs/ca.pem cargo test live -- --ignored --test-threads=1
+HITECHCLOUD_MAIL_TEST_PASSWORD=pass HITECHCLOUD_MAIL_TEST_CA=~/hitechcloud-mail-mailtest/certs/ca.pem cargo test live -- --ignored --test-threads=1
 ```
 
 Each test makes its own mail user, so they can run again without cleaning up. With Dovecot on another port than

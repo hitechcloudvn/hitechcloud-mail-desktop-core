@@ -3202,11 +3202,9 @@ impl<S: Read + Write> Fetcher<'_, S> {
     fn fetch(&mut self, validity: u32, uid: u32) -> Result<Option<Vec<u8>>> {
         let current = *self.validity;
         if current != 0 && current != validity {
-            // Which of the two, for a report (#739 in the desktop app): no folder name.
-            eprintln!(
-                "hitechcloud-mail: imap: a message's folder has another UIDVALIDITY now \
-                 ({validity} when it was read, {current} on the server)"
-            );
+            // Which of the two, for a report (#739 in the desktop app): no folder name, and no
+            // number that tells a mailbox or a message apart.
+            eprintln!("hitechcloud-mail: imap: a message's folder has another UIDVALIDITY now");
             return Err(crate::mail::Renumbered::gone(
                 "That message is not here any more.",
             ));
@@ -5776,13 +5774,13 @@ impl Client {
             simpler,
             alone,
             ask,
-            &mut |uid, error, left_out| match left_out {
+            &mut |_, error, left_out| match left_out {
                 Some(left_out) => eprintln!(
-                    "hitechcloud-mail: the server sent message {uid} in a form that could not be \
+                    "hitechcloud-mail: the server sent a message in a form that could not be \
                      read, so it was listed without {left_out} ({error})"
                 ),
                 None => eprintln!(
-                    "hitechcloud-mail: the server sent message {uid} in a form that could not be \
+                    "hitechcloud-mail: the server sent a message in a form that could not be \
                      read, so it was passed over ({error})"
                 ),
             },
@@ -9008,7 +9006,7 @@ impl Client {
             })?
             .ok_or_else(|| {
                 eprintln!(
-                    "hitechcloud-mail: imap: the server has no message with UID {uid} in its folder"
+                    "hitechcloud-mail: imap: the server has no message with that UID in its folder"
                 );
                 anyhow!(crate::mail::Answered::gone(
                     "That message is not here any more."
@@ -22082,15 +22080,25 @@ mod tests {
 }
 
 /// Against real servers, when asked for (`cargo test -- --ignored live`): IMAP on
-/// localhost:10993 and SMTP on localhost:10587 (STARTTLS), any user with password "pass",
-/// their CA in HITECHCLOUD_MAIL_TEST_CA. See tasks/todo.md for the containers.
+/// localhost:10993 and SMTP on localhost:10587 (STARTTLS), any user with the password in
+/// HITECHCLOUD_MAIL_TEST_PASSWORD, their CA in HITECHCLOUD_MAIL_TEST_CA. See tasks/todo.md for the containers.
 #[cfg(test)]
 mod live {
     use super::*;
     use crate::servers::Server;
 
+    /// The servers' one password.
+    fn password() -> String {
+        std::env::var("HITECHCLOUD_MAIL_TEST_PASSWORD").expect("HITECHCLOUD_MAIL_TEST_PASSWORD")
+    }
+
+    /// One they refuse.
+    fn wrong_password() -> String {
+        format!("not-{}", password())
+    }
+
     fn client(user: &str) -> Client {
-        client_with(user, "pass")
+        client_with(user, &password())
     }
 
     fn client_with(user: &str, password: &str) -> Client {
@@ -22115,7 +22123,7 @@ mod live {
     #[ignore]
     fn live_a_refused_password_is_not_sent_again_until_its_wait_ends() {
         let user = format!("r{}@example.org", std::process::id());
-        let wrong = client_with(&user, "wrong");
+        let wrong = client_with(&user, &wrong_password());
         assert!(wrong.open().is_err_and(|e| e.is::<SignedOut>()));
         assert!(wrong.refusals.holding());
         // Held back: refused without asking, even a password that would work.
@@ -22651,9 +22659,9 @@ mod live {
     fn live_a_whole_mailbox() {
         let user = format!("t{}@example.org", std::process::id());
         let c = client(&user);
-        assert!(check_login(&c.servers, Credential::Password("pass".into())).is_ok());
+        assert!(check_login(&c.servers, Credential::Password(password())).is_ok());
         assert!(
-            check_login(&c.servers, Credential::Password("wrong".into()))
+            check_login(&c.servers, Credential::Password(wrong_password()))
                 .is_err_and(|e| e.is::<SignedOut>()),
             "a wrong password is a sign-in to fix"
         );

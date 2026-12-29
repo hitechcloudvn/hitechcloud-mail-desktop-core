@@ -20,6 +20,7 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ### Changed
 
+- What the engine writes to its log no longer has a message's UID or its folder's UIDVALIDITY.
 <!-- hitechcloud:keep -->
 - Merged Nimbra core up to v0.1.140 (nimbra-mail/core, commit 8dc4e85).
 <!-- /hitechcloud:keep -->
