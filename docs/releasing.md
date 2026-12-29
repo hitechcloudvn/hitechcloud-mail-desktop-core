@@ -52,9 +52,12 @@ it (a stop puts the versions and `Package.swift` back).
    `https://github.com/hitechcloudvn/hitechcloud-mail-desktop-core/releases/download/v<version>/HiTechCloudMailFFI.xcframework.zip` and
    `releaseChecksum` to the checksum.
 7. **Commit and tag:** commits `chore(release): v<version>` (`CHANGELOG.md`, `Package.swift`, both crates'
-   `Cargo.toml` and `Cargo.lock`), tags `v<version>`, and pushes both.
+   `Cargo.toml` and `Cargo.lock`), tags `v<version>`, and pushes the tag. `main` takes changes only through a pull
+   request, so the commit isn't pushed there; the apps read a release by its tag.
 8. **GitHub Release:** publishes `v<version>` with the zip and the changelog section, then downloads the zip back and
    checks it against `Package.swift`. It prints the release's address and the lines for the apps.
+9. **Pull request:** pushes the release commit as `release/v<version>` and prints the link that opens its pull request
+   into `main`. Merge it before the next release, so `main` has the version, the changelog section and `Package.swift`.
 
 `./scripts/release 0.2.0 --dry-run` does steps 1 to 6 and stops: nothing is committed, tagged, pushed or published,
 and the versions and `Package.swift` are put back. `CHANGELOG.md` keeps the new section, so a real run uses it as it is.
@@ -77,7 +80,7 @@ It needs, once:
 - **A `RELEASE_TOKEN` secret in that environment:** a fine-grained personal access token of the owner's account
   (Settings > Developer settings > Fine-grained tokens), resource owner `hitechcloudvn`, only the `hitechcloudvn/hitechcloud-mail-desktop-core`
   repository, permission **Contents: Read and write** (Metadata: Read comes with it), with an expiry. The workflow
-  checks out, pushes the release commit and tag, and publishes the GitHub Release with it, so both are pushed as
+  checks out, pushes the tag and the release branch, and publishes the GitHub Release with it, so both are pushed as
   the owner rather than by `GITHUB_TOKEN`.
 
 The release commit and tag are made as the owner's GitHub noreply address. The changelog date is the runner's (UTC).

@@ -62,7 +62,7 @@ jobs:
           RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           if [ -z "$RELEASE_TOKEN" ]; then
-            echo "::notice::No RELEASE_TOKEN: the workflow's own token pushes the release commit and tag."
+            echo "::notice::No RELEASE_TOKEN: the workflow's own token pushes the tag and the release branch."
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,8 +71,8 @@ jobs:
           # The whole history and the tags: the script compares with the last tag and may
           # draft notes from the commits since it.
           fetch-depth: 0
-          # The owner's token, which may push the release commit to main (the ruleset lets
-          # admins bypass) and the tag. GITHUB_TOKEN can't.
+          # The owner's token when there is one, or the workflow's own. It pushes the tag and
+          # the release branch; the release commit reaches main through a pull request.
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
 
       - name: The changelog has notes for this version
