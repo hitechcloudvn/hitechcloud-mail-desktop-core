@@ -83,7 +83,8 @@ rand = { version = "0.10", default-features = false, features = ["thread_rng"] }
 
 # No system OpenSSL to link on Apple targets, Windows or Android: S/MIME's is built in. It
 # never reaches SQLCipher, which keeps CommonCrypto on Apple targets.
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+# HarmonyOS (`target_env = "ohos"`) is Linux to Rust, and has none for apps either.
+[target.'cfg(any(not(target_os = "linux"), target_env = "ohos"))'.dependencies]
 openssl = { version = "0.10.82", features = ["vendored"] }
 
 # The certificate authorities S/MIME signatures are trusted through (`smime::trust`).
@@ -96,9 +97,9 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 [target.'cfg(target_os = "ios")'.dependencies]
 apple-native-keyring-store = { version = "1", features = ["protected"] }
 
-# The certificate authorities S/MIME signatures are trusted through on iOS and Android
-# (`smime::trust`): Mozilla's, compiled in. Already built for `rustls-platform-verifier`.
-[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+# The certificate authorities S/MIME signatures are trusted through on iOS, Android
+# and HarmonyOS (`smime::trust`): Mozilla's, compiled in. Already built for `rustls-platform-verifier`.
+[target.'cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))'.dependencies]
 webpki-root-certs = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -110,7 +111,7 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 
 # Linux keeps sign-ins in the Secret Service (GNOME Keyring, KWallet) over D-Bus: zbus, in
 # Rust on async-io, with Rust crypto, so nothing links libdbus.
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 # The same Secret Service client (and version) that store uses, to make the default
 # collection when a desktop that logged in without a password has none (`secret_store`).
@@ -122,7 +123,7 @@ regex = "1"
 # Mozilla's roots, for the test of the ones iOS and Android trust (`smime::trust`).
 webpki-root-certs = "1"
 
-# Android has neither CommonCrypto nor a system libcrypto to link: SQLCipher gets OpenSSL's
+# Android and HarmonyOS have neither CommonCrypto nor a system libcrypto to link: SQLCipher gets OpenSSL's
 # libcrypto built from source into the engine (`scripts/build-android-core.sh`).
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", target_env = "ohos"))'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }

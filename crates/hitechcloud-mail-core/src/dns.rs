@@ -26,11 +26,15 @@
 //! - Windows has no `/etc/resolv.conf` either: there the system's own resolver answers
 //!   (`system`, through `DnsQuery_W`) unless the app sets one, and its answers are checked
 //!   as an app's are.
+//! - HarmonyOS has none for its apps: the system names the resolvers (`harmony`), and they
+//!   are asked from here as elsewhere.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+#[cfg(not(target_env = "ohos"))]
+use anyhow::Context as _;
+use anyhow::{Result, anyhow, bail, ensure};
 
 /// How long to wait for one resolver.
 const PER_RESOLVER: Duration = Duration::from_secs(3);
@@ -70,6 +74,8 @@ pub trait Resolver: Send + Sync {
 
 static RESOLVER: std::sync::OnceLock<Box<dyn Resolver>> = std::sync::OnceLock::new();
 
+#[cfg(target_env = "ohos")]
+mod harmony;
 #[cfg(target_os = "windows")]
 mod system;
 
@@ -263,8 +269,7 @@ enum Answer {
 
 /// Asks the system's resolvers, in turn, for `domain`'s records of `kind`.
 fn lookup(domain: &str, kind: u16) -> Result<Vec<Answer>> {
-    let conf = std::fs::read_to_string("/etc/resolv.conf").context("reading /etc/resolv.conf")?;
-    let resolvers = resolvers(&conf);
+    let resolvers = system_resolvers()?;
     if resolvers.is_empty() {
         bail!("no DNS resolver is set up");
     }
@@ -313,18 +318,31 @@ fn ask(resolver: SocketAddr, domain: &str, kind: u16, deadline: Instant) -> Resu
     }
 }
 
+#[cfg(not(target_env = "ohos"))]
+fn system_resolvers() -> Result<Vec<SocketAddr>> {
+    let conf = std::fs::read_to_string("/etc/resolv.conf").context("reading /etc/resolv.conf")?;
+    Ok(resolvers(&conf))
+}
+
+#[cfg(target_env = "ohos")]
+fn system_resolvers() -> Result<Vec<SocketAddr>> {
+    Ok(on_dns_port(harmony::resolvers()?))
+}
+
 /// The resolvers named in `resolv.conf`, on port 53. Addresses with a zone (`fe80::1%en0`)
 /// are left out.
+#[cfg(any(test, not(target_env = "ohos")))]
 fn resolvers(conf: &str) -> Vec<SocketAddr> {
-    let mut found: Vec<SocketAddr> = Vec::new();
-    for line in conf.lines() {
+    on_dns_port(conf.lines().filter_map(|line| {
         let mut words = line.split_whitespace();
-        if words.next() != Some("nameserver") {
-            continue;
-        }
-        let Some(Ok(ip)) = words.next().map(str::parse::<IpAddr>) else {
-            continue;
-        };
+        (words.next() == Some("nameserver")).then(|| words.next()?.parse().ok())?
+    }))
+}
+
+/// Each address once, on port 53, as many as are tried.
+fn on_dns_port(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<SocketAddr> {
+    let mut found: Vec<SocketAddr> = Vec::new();
+    for ip in addresses {
         let address = SocketAddr::new(ip, 53);
         if !found.contains(&address) {
             found.push(address);

@@ -41,7 +41,7 @@ fn build() -> anyhow::Result<Option<X509Store>> {
     Ok(added.then(|| builder.build()))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 #[cfg_attr(test, allow(dead_code))]
 fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
     builder.set_default_paths()?;
@@ -89,14 +89,14 @@ fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
     Ok(added)
 }
 
-#[cfg(any(target_os = "ios", target_os = "android"))]
+#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
 #[cfg_attr(test, allow(dead_code))]
 fn add_system_roots(builder: &mut X509StoreBuilder) -> anyhow::Result<bool> {
     Ok(add_mozilla_roots(builder) | add_email_roots(builder))
 }
 
 /// Adds Mozilla's roots (`webpki-root-certs`) to `builder`. Whether any was added.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
+#[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
 fn add_mozilla_roots(builder: &mut X509StoreBuilder) -> bool {
     let mut added = false;
     for root in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
