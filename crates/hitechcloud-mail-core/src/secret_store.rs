@@ -35,7 +35,10 @@ pub fn unavailable(error: &anyhow::Error) -> bool {
 /// where there is one; what may follow (the desktop asking for a new keyring's password)
 /// waits for the person however long they take.
 #[cfg_attr(
-    not(all(target_os = "linux", not(any(test, feature = "test-support")))),
+    not(all(
+        target_os = "linux",
+        not(any(test, feature = "test-support", target_env = "ohos"))
+    )),
     allow(dead_code)
 )]
 const START_WAIT: Duration = Duration::from_secs(20);
@@ -51,7 +54,10 @@ pub(crate) fn entry(service: &str, user: &str) -> keyring_core::Result<keyring_c
 /// prompt; `Unavailable` when the store did not start within `START_WAIT`. Then makes the
 /// system's store the default (`use_system_store`).
 fn prepare() -> keyring_core::Result<()> {
-    #[cfg(all(target_os = "linux", not(any(test, feature = "test-support"))))]
+    #[cfg(all(
+        target_os = "linux",
+        not(any(test, feature = "test-support", target_env = "ohos"))
+    ))]
     {
         static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*STARTED.get_or_init(|| started_within(START_WAIT, make_default_collection)) {
@@ -99,25 +105,25 @@ fn system_store() -> keyring_core::Result<std::sync::Arc<keyring_core::Credentia
 }
 
 /// The Secret Service, with the items keyring 3 made (`linux::Keyring3`).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 fn system_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
     Ok(std::sync::Arc::new(linux::Keyring3(
         zbus_secret_service_keyring_store::Store::new()?,
     )))
 }
 
-/// No store of the system's: the app gives its own (`SecretStore` on Android).
+/// No store of the system's: the app gives its own (`SecretStore` on Android and HarmonyOS).
 #[cfg(not(any(
     target_os = "macos",
     target_os = "ios",
     target_os = "windows",
-    target_os = "linux"
+    all(target_os = "linux", not(target_env = "ohos"))
 )))]
 fn system_store() -> keyring_core::Result<std::sync::Arc<keyring_core::CredentialStore>> {
     Err(keyring_core::Error::NoDefaultStore)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod linux {
     use keyring_core::api::CredentialStoreApi;
     use std::collections::HashMap;
@@ -181,7 +187,10 @@ mod linux {
 /// without saying so (an error, a panic) counts as started, for its error to come from
 /// the store itself.
 #[cfg_attr(
-    not(all(target_os = "linux", not(any(test, feature = "test-support")))),
+    not(all(
+        target_os = "linux",
+        not(any(test, feature = "test-support", target_env = "ohos"))
+    )),
     allow(dead_code)
 )]
 fn started_within(wait: Duration, start: impl FnOnce(&dyn Fn()) + Send + 'static) -> bool {
@@ -199,7 +208,10 @@ fn started_within(wait: Duration, start: impl FnOnce(&dyn Fn()) + Send + 'static
     }
 }
 
-#[cfg(all(target_os = "linux", not(any(test, feature = "test-support"))))]
+#[cfg(all(
+    target_os = "linux",
+    not(any(test, feature = "test-support", target_env = "ohos"))
+))]
 fn make_default_collection(started: &dyn Fn()) {
     use secret_service::EncryptionType;
     use secret_service::blocking::SecretService;
@@ -222,12 +234,13 @@ fn make_default_collection(started: &dyn Fn()) {
 /// keeps at most 2560 bytes a credential, and keyring writes a password there as UTF-16 (two
 /// bytes a character), so a Microsoft 365 work account's refresh token, longer than 1280
 /// characters, is refused ("longer than platform limit of 2560 chars"). Elsewhere a secret
-/// fits whole; tests split as Windows does, so the parts are tested everywhere.
-const PART: usize = 1200;
+/// fits whole; tests split as Windows does, so the parts are tested everywhere. HarmonyOS's
+/// Asset Store keeps at most 1024 bytes a secret, in UTF-8 (at most three bytes a unit).
+const PART: usize = if cfg!(target_env = "ohos") { 340 } else { 1200 };
 
 /// Whether secrets longer than `PART` go in parts here.
 fn splits() -> bool {
-    cfg!(any(target_os = "windows", test))
+    cfg!(any(target_os = "windows", target_env = "ohos", test))
 }
 
 /// What the credential of a secret saved in parts holds: how many there are, each in a
@@ -240,7 +253,7 @@ fn part(service: &str, user: &str, at: usize) -> keyring_core::Result<keyring_co
 
 /// How many parts the secret saved as `user` is in (0 when it is whole or there is none).
 fn parts_of(split: bool, read: impl FnOnce() -> keyring_core::Result<String>) -> usize {
-    // Only Windows writes multiple parts. Reading the old password just to
+    // Only Windows and HarmonyOS write multiple parts. Reading the old password just to
     // count them can trigger a separate macOS Keychain authorization prompt.
     if !split {
         return 0;
