@@ -1,17 +1,30 @@
 # hitechcloud-mail-core
 
+**English** · [Tiếng Việt](README.vi.md)
+
 <!-- hitechcloud:keep -->
 > **HiTechCloud Mail** is a modified version of [Nimbra core](https://github.com/nimbra-mail/core) by Luan Gjokaj and the Nimbra contributors, rebranded by [HiTechCloud](https://hitechcloud.vn). It keeps upstream's license (GPL-3.0-or-later, [LICENSE](LICENSE)) and full history; what changed is in [CHANGES-HITECHCLOUD.md](CHANGES-HITECHCLOUD.md) and [NOTICE](NOTICE).
 <!-- /hitechcloud:keep -->
 
-The mail engine behind the HiTechCloud Mail email client, without any UI: Gmail, Microsoft and IMAP/SMTP accounts, MIME, server discovery, the
-encrypted on-device store, sending (undo send and send later), snooze and reminders, blocked senders, address
-suggestions, people search and the `with:` search word, Apple Contacts (handed over by the app), sender and
-account pictures (Apple Contacts, BIMI, Gravatar, website icons and Google's copy of them), signatures and preferences. Both HiTechCloud Mail apps run it: the macOS app ([desktop](https://github.com/hitechcloudvn/hitechcloud-mail-desktop))
-as a Rust crate, and the iOS app ([ios](https://github.com/hitechcloudvn/hitechcloud-mail-ios)) as a Swift package.
+The mail engine behind HiTechCloud Mail, without any UI, in Rust. Every app runs it:
 
-Private by default: mail and sign-ins stay on the device. Secrets live only in the Keychain, the store is encrypted
-with a key kept there, and nothing secret is logged or put into an error.
+| App | How it uses the engine |
+| --- | --- |
+| [Mac, Windows, Linux](https://github.com/hitechcloudvn/hitechcloud-mail-desktop) | As a Rust crate |
+| [Android](https://github.com/hitechcloudvn/hitechcloud-mail-android) | Kotlin API over prebuilt libraries (UniFFI) |
+| [iPhone and iPad](https://github.com/hitechcloudvn/hitechcloud-mail-ios) | Swift package over a prebuilt XCFramework (UniFFI) |
+| [HarmonyOS](https://github.com/hitechcloudvn/hitechcloud-mail-harmony) | Node-API module for ArkTS |
+
+What it does:
+
+- **Accounts.** Gmail, Microsoft, IMAP and SMTP, and JMAP, with the servers found from the address. Gmail and Outlook can sign in through HiTechCloud ID, so the apps carry no provider's key.
+- **Mail.** MIME, threads, labels and folders, search, filters, inbox categories, Gatekeeper, blocked senders, scam warnings.
+- **Sending.** Undo send, send later, drafts, aliases, signatures and templates.
+- **Trust.** SPF, DKIM and DMARC results, BIMI logos with their Verified Mark Certificates, S/MIME and OpenPGP.
+- **On the device.** An encrypted store, an offline queue, snooze and reminders.
+
+Private by default: mail and sign-ins stay on the device. Secrets live only in the system's own keychain (each app hands
+the engine its store for them), the store is encrypted with a key kept there, and nothing secret is logged or put into an error.
 
 ## Layout
 
@@ -42,11 +55,11 @@ the Mac app's own folders.
 
 ## How the apps use it
 
-Both apps use a published release, and both have `scripts/local-core.sh` to build against a checkout of this repo
+Every app uses a published release. The desktop, iOS and Android apps have `scripts/local-core.sh` to build against a checkout of this repo
 next to them (`../core`) while trying a change: `on` switches to it, `off` goes back to the release (run it before
 committing there), and `status` says which one is in use.
 
-**macOS** ([desktop](https://github.com/hitechcloudvn/hitechcloud-mail-desktop)) depends on the crate by its release tag, in
+**Desktop** ([desktop](https://github.com/hitechcloudvn/hitechcloud-mail-desktop)) depends on the crate by its release tag, in
 `Cargo.toml`:
 
 ```toml
@@ -61,6 +74,9 @@ they have always been (`~/Library/Application Support/HiTechCloud Mail`).
 
 **Android** ([android](https://github.com/hitechcloudvn/hitechcloud-mail-android)) downloads the release's `HiTechCloudMailCoreAndroid.zip` (the
 shared libraries and the Kotlin API) at a pinned version and checksum, so it too builds without Rust.
+
+**HarmonyOS** ([harmony](https://github.com/hitechcloudvn/hitechcloud-mail-harmony)) builds the `hitechcloud-mail-ffi` crate from
+a pinned commit, inside its own `native/` module.
 
 ## Building for iOS
 
