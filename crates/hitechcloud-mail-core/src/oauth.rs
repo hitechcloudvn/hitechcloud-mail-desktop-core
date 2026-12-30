@@ -70,6 +70,56 @@ pub(crate) fn renew<T>(
     }
 }
 
+/// Whether `error`, which a sign-in came back with, is the user's own doing (they cancelled
+/// or said no) and not a refusal.
+pub(crate) fn cancelled(error: &str) -> bool {
+    error == "access_denied"
+}
+
+/// What to tell the user when the browser came back with `error` instead of a code.
+/// `provider` is as for `code`. HiTechCloud ID, which a sign-in may go through, sends the
+/// browser straight back with a reason of its own, often before Google's or Microsoft's page
+/// was ever shown, so its reasons are not put down to them.
+pub(crate) fn refusal(provider: &str, error: &str) -> String {
+    match error {
+        _ if cancelled(error) => "Sign-in was cancelled.".into(),
+        "mail_oauth_disabled" => {
+            let off = format!(
+                "Signing in to {provider} through HiTechCloud ID is turned off on the server, so \
+                 {provider} was never asked. HiTechCloud has to turn it on."
+            );
+            // Outlook takes no app passwords over IMAP.
+            if provider == "Google" {
+                format!("{off} Until then, add the account with an app password.")
+            } else {
+                off
+            }
+        }
+        "provider_unavailable" | "backend_unavailable" => {
+            format!("HiTechCloud ID could not reach {provider}. Please try again in a few minutes.")
+        }
+        "exchange_failed" | "identity_failed" | "no_refresh_token" => format!(
+            "{provider} did not give HiTechCloud ID a sign-in it could use. Please try again."
+        ),
+        "scope_not_granted" => format!(
+            "{provider} did not allow access to the mail. Try again, and tick every permission \
+             {provider} asks for."
+        ),
+        "email_unverified" => {
+            format!("{provider} has not verified this address, so it can't be connected.")
+        }
+        "mailbox_mismatch" => {
+            "That was another account, so nothing was changed. Please choose the right one.".into()
+        }
+        "too_many_mailboxes" => {
+            "This HiTechCloud ID has as many mailboxes connected as it can have. Remove one in \
+             your HiTechCloud account first."
+                .into()
+        }
+        other => format!("{provider} reported: {}", sanitize(other)),
+    }
+}
+
 /// The authorization code from `callback`, the address the browser came back to. It has to
 /// be `redirect_uri` itself (scheme, host, port and path) and carry `state`. `provider`
 /// names who sent the user back, in an error ("Google", "Microsoft").
@@ -96,10 +146,7 @@ pub fn code(redirect_uri: &str, callback: &str, state: &str, provider: &str) -> 
         );
     }
     if let Some(error) = param("error") {
-        if error == "access_denied" {
-            bail!("Sign-in was cancelled.");
-        }
-        bail!("{provider} reported: {}", sanitize(&error));
+        bail!(refusal(provider, &error));
     }
     param("code")
         .filter(|code| !code.is_empty())
@@ -213,6 +260,42 @@ mod tests {
         .unwrap();
         assert_eq!((answer, changed.as_deref()), ("access", Some("newer")));
         assert_eq!(saved.lock().unwrap().as_deref(), Some("newer"), "kept");
+    }
+
+    #[test]
+    fn a_refusal_of_hitechcloud_ids_is_not_put_down_to_the_user_or_the_provider() {
+        let off = refusal("Google", "mail_oauth_disabled");
+        assert!(off.contains("HiTechCloud ID is turned off"), "{off}");
+        assert!(off.contains("app password"), "{off}");
+        assert!(!refusal("Microsoft", "mail_oauth_disabled").contains("app password"));
+        for code in [
+            "mail_oauth_disabled",
+            "provider_unavailable",
+            "backend_unavailable",
+            "exchange_failed",
+            "identity_failed",
+            "no_refresh_token",
+            "scope_not_granted",
+            "email_unverified",
+            "mailbox_mismatch",
+            "too_many_mailboxes",
+        ] {
+            let told = refusal("Microsoft", code);
+            assert!(!cancelled(code) && !told.contains("cancelled"), "{told}");
+            assert!(!told.contains(code) && !told.contains("reported"), "{told}");
+        }
+        assert_eq!(refusal("Google", "access_denied"), "Sign-in was cancelled.");
+        assert_eq!(
+            refusal("Google", "server_error<b>"),
+            "Google reported: server_errorb"
+        );
+        // The same through the address the browser came back to.
+        let url = format!("{MICROSOFT}?error=mail_oauth_disabled&state=s");
+        let error = code(MICROSOFT, &url, "s", "Microsoft").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            refusal("Microsoft", "mail_oauth_disabled")
+        );
     }
 
     const GOOGLE: &str = "com.googleusercontent.apps.123-abc:/oauth2redirect";

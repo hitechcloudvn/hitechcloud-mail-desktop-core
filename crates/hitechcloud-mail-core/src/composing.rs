@@ -484,8 +484,18 @@ pub fn answer(
 /// for a forward, a forward mark ("Fwd:", "Fw:", "WG:", "TR:"…): it is kept as it is,
 /// so no second one goes in front of it.
 pub(crate) fn marked(subject: &str, forward: bool) -> bool {
-    const REPLY: &[&str] = &["re", "aw", "sv", "antw", "odp", "vs"];
-    const FORWARD: &[&str] = &["fwd", "fw", "wg", "tr", "rv", "vb", "vl", "doorst"];
+    const REPLY: &[&str] = &["re", "aw", "sv", "antw", "odp", "vs", "tl", "trả lời"];
+    const FORWARD: &[&str] = &[
+        "fwd",
+        "fw",
+        "wg",
+        "tr",
+        "rv",
+        "vb",
+        "vl",
+        "doorst",
+        "chuyển tiếp",
+    ];
     let Some((word, _)) = subject.trim_start().split_once(':') else {
         return false;
     };
@@ -871,6 +881,9 @@ mod tests {
             ("WG: Lunch", true, true),
             ("Re: Lunch", true, false),
             ("Area: Lunch", true, false),
+            ("TL: Ăn trưa", false, true),
+            ("Trả lời: Ăn trưa", false, true),
+            ("Chuyển tiếp: Ăn trưa", true, true),
         ] {
             assert_eq!(marked(subject, forward), kept, "{subject}");
         }

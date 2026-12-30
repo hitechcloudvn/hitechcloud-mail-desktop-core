@@ -522,11 +522,13 @@ impl SignIn {
     /// Blocks until the browser comes back (or the timeout passes), exchanges the code and
     /// stores the refresh token in the keychain.
     pub fn finish(self, config: &Config, account: &str) -> Result<Client> {
-        let code = self.wait_for_code()?;
-        self.authorization.exchange(config, account, &code)
+        let callback = self.wait_for_callback()?;
+        self.authorization.finish(config, account, &callback)
     }
 
-    fn wait_for_code(&self) -> Result<String> {
+    /// The whole address the browser came back to: beside the code, HiTechCloud ID names the
+    /// mailbox in it.
+    fn wait_for_callback(&self) -> Result<String> {
         let deadline = Instant::now() + SIGN_IN_TIMEOUT;
         loop {
             if Instant::now() > deadline {
@@ -570,17 +572,12 @@ impl SignIn {
             return None;
         }
         if let Some(error) = param("error") {
-            respond_page(&stream, crate::signin_page::Outcome::Cancelled);
-            let reason = if error == "access_denied" {
-                "Sign-in was cancelled.".to_string()
-            } else {
-                format!("Google reported: {}", sanitize(&error))
-            };
-            return Some(Err(anyhow!(reason)));
+            respond_page(&stream, crate::signin_page::Outcome::of(&error));
+            return Some(Err(anyhow!(crate::oauth::refusal("Google", &error))));
         }
-        let code = param("code")?;
+        param("code")?;
         respond_page(&stream, crate::signin_page::Outcome::Connected);
-        Some(Ok(code))
+        Some(Ok(format!("{}{path}", self.authorization.redirect_uri)))
     }
 }
 
@@ -7528,7 +7525,7 @@ mod tests {
         let (sign_in, _) = SignIn::start(&config, false, None).unwrap();
         let port = sign_in.listener.local_addr().unwrap().port();
         let state = sign_in.authorization.state.clone();
-        let waiter = std::thread::spawn(move || sign_in.wait_for_code());
+        let waiter = std::thread::spawn(move || sign_in.wait_for_callback());
         let hit = |path: String| {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
             write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
@@ -7538,7 +7535,31 @@ mod tests {
         };
         assert!(hit("/?code=evil&state=wrong".into()).starts_with("HTTP/1.1 404"));
         assert!(hit(format!("/?code=good&state={state}")).starts_with("HTTP/1.1 200"));
-        assert_eq!(waiter.join().unwrap().unwrap(), "good");
+        assert_eq!(
+            waiter.join().unwrap().unwrap(),
+            format!("http://127.0.0.1:{port}/?code=good&state={state}")
+        );
+    }
+
+    #[test]
+    fn a_sign_in_turned_off_at_hitechcloud_id_says_so_in_the_browser_and_the_app() {
+        let config = Config::hitechcloud_id();
+        let (sign_in, _) = SignIn::start(&config, false, None).unwrap();
+        let port = sign_in.listener.local_addr().unwrap().port();
+        let state = sign_in.authorization.state.clone();
+        let waiter = std::thread::spawn(move || sign_in.wait_for_callback());
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // How HiTechCloud ID sends the browser back, with no page of Google's before it.
+        write!(
+            s,
+            "GET /?error=mail_oauth_disabled&state={state} HTTP/1.1\r\nHost: x\r\n\r\n"
+        )
+        .unwrap();
+        let mut reply = String::new();
+        let _ = std::io::Read::read_to_string(&mut s, &mut reply);
+        assert!(reply.contains("didn’t work") && !reply.contains("cancelled"));
+        let told = waiter.join().unwrap().unwrap_err().to_string();
+        assert!(told.contains("turned off on the server"), "{told}");
     }
 
     #[test]

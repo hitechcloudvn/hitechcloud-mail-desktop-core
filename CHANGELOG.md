@@ -4,6 +4,15 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+### Added
+
+- **Vietnamese is known to the engine.** The question before a message that speaks of a file goes without one knows Vietnamese ("đính kèm", "gửi kèm"), and a subject marked "TL:", "Trả lời:" or "Chuyển tiếp:" gets no second mark in front.
+
+### Fixed
+
+- **A sign-in HiTechCloud ID refuses says why.** When signing in to Gmail or Outlook through it is turned off on the server, HiTechCloud ID sends the browser straight back to the app (`http://127.0.0.1:…` on a computer) without ever showing Google's or Microsoft's page, and that page said "Sign-in cancelled". It now says the sign-in didn't work, and the app says the reason: turned off, a permission not ticked, another account, the provider out of reach.
+- **On a computer, a sign-in through HiTechCloud ID connects the mailbox it was made for.** The address the browser came back to names the mailbox; it was left out, and the one connected last was taken instead.
+
 ## [0.1.141-hitechcloud.1] - 2026-12-30
 
 ### Breaking
