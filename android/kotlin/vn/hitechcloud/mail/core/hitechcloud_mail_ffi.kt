@@ -2752,13 +2752,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_sweep_filters() and 0xFFFF) != 46961) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_groups() and 0xFFFF) != 55032) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_groups() and 0xFFFF) != 13960) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_threads() and 0xFFFF) != 45855) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_threads() and 0xFFFF) != 24000) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_all_inboxes() and 0xFFFF) != 45754) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_all_inboxes() and 0xFFFF) != 37626) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_attachment_facts() and 0xFFFF) != 28375) {

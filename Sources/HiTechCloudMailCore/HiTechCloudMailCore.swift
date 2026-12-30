@@ -25397,13 +25397,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_sweep_filters() != 46961) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_groups() != 55032) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_groups() != 13960) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_threads() != 45855) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_sender_threads() != 24000) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_all_inboxes() != 45754) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_all_inboxes() != 37626) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_attachment_facts() != 28375) {
