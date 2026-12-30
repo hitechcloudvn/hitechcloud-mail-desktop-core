@@ -85,6 +85,10 @@ const WORDS: &[(&str, &str)] = &[
         "uk",
         "у вкладенні, вкладення, прикріпив, прикріпила, прикріплюю, додаю файл",
     ),
+    (
+        "vi",
+        "đính kèm, đính theo, gửi kèm, kèm theo đây, xem file, xem tệp",
+    ),
     ("zh-Hans", "附件, 附上, 见附件, 已附上"),
     ("zh-Hant", "附件, 附上, 請見附件, 已附上"),
 ];
@@ -191,6 +195,10 @@ mod tests {
             Some("添付".into())
         );
         assert_eq!(
+            mentions_attachment("Em gửi anh báo giá trong tệp Đính kèm ạ.", "vi-VN"),
+            Some("đính kèm".into())
+        );
+        assert_eq!(
             mentions_attachment("請見附件。", "zh-TW"),
             Some("附件".into())
         );
@@ -207,6 +215,7 @@ mod tests {
             ("zh-Hant-HK", "zh-Hant"),
             ("zh-CN", "zh-Hans"),
             ("sq", "sq"),
+            ("vi_VN", "vi"),
         ] {
             let of = |id: &str| WORDS.iter().find(|(l, _)| *l == id).map(|(_, w)| *w);
             assert_eq!(words(tag), of(id), "{tag}");
