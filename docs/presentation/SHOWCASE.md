@@ -8,6 +8,8 @@ The mail engine that every HiTechCloud Mail app runs, in Rust and without a UI.
 
 Download: [PowerPoint](hitechcloud-mail-desktop-core-en.pptx) · [PDF](hitechcloud-mail-desktop-core-en.pdf)
 
+Full set in Vietnamese: [PowerPoint](hitechcloud-mail-desktop-core-day-du-vi.pptx) · [PDF](hitechcloud-mail-desktop-core-day-du-vi.pdf) · [Catalog](hitechcloud-mail-desktop-core-catalog-vi.pdf) · [Handbook](hitechcloud-mail-desktop-core-so-tay-ky-thuat-vi.pdf) · [Guides](../vi/README.md)
+
 ## One engine instead of four
 
 | Before | With this project |

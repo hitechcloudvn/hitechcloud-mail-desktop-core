@@ -83,6 +83,5 @@ The app then opens the conversation it got back (`MailStore::thread`, or
 - **Desktop** registers `hitechcloud-mail:` on the Mac, Windows and Linux, offers Copy link on a
   conversation and on each message, and gives links to assistants over MCP (desktop's
   `docs/guide.md`, `docs/assistants.md`, `docs/platforms.md`).
-- **iOS and Android**: not yet. The engine's part (`links`, the store's index and
-  `Provider::find_message`) is theirs once they register the scheme; the Swift and Kotlin
-  API do not have it yet.
+- **iOS and Android** open these links through the Swift and Kotlin API: `parseMessageLink` reads the link and
+  `Engine.findLinkedMessage` finds the message. `messageLink` writes one.

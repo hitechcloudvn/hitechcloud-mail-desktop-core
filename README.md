@@ -6,7 +6,7 @@
 
 This library handles everything about mail that is not a screen: accounts, sync, search, the encrypted store, sending, signatures and sender checks. The desktop app uses it as a Rust crate, iOS and Android through Swift and Kotlin bindings, HarmonyOS through a Node-API module. It is a modified version of an open source engine, credited below.
 
-**Showcase**: [features, flow, components](docs/presentation/SHOWCASE.md) · **Overview deck**: [PowerPoint](docs/presentation/hitechcloud-mail-desktop-core-en.pptx), [PDF](docs/presentation/hitechcloud-mail-desktop-core-en.pdf)
+**Showcase**: [features, flow, components](docs/presentation/SHOWCASE.md) · **Overview deck**: [PowerPoint](docs/presentation/hitechcloud-mail-desktop-core-en.pptx), [PDF](docs/presentation/hitechcloud-mail-desktop-core-en.pdf) · **Vietnamese guides**: [docs/vi](docs/vi/README.md)
 
 <p align="center"><img src="docs/presentation/images/features-en.png" alt="What the engine handles: Accounts; Mail; Sending; Trust; On the device; Secrets"></p>
 
@@ -49,11 +49,13 @@ the engine its store for them), the store is encrypted with a key kept there, an
 | `Package.swift`, `Sources/HiTechCloudMailCore` | The Swift package iOS uses: the generated Swift API (kept in git, never edited by hand) over `HiTechCloudMailFFI.xcframework`. |
 | `scripts/build-ios-core.sh` | Builds the XCFramework (iPhone and Apple silicon simulator) and generates the Swift API. |
 | `scripts/build-android-core.sh`, `android/kotlin` | Builds the shared libraries for Android (arm64-v8a, x86_64) and generates the Kotlin API (kept in git, never edited by hand). |
-| `scripts/release` | Releases a version: checks, the XCFramework zip, `Package.swift`, the tag and the GitHub Release. |
+| `scripts/release` | Releases a version: checks, the XCFramework zip, the Android zip, `Package.swift`, the tag and the GitHub Release. |
 | `docs/testing.md` | The live IMAP and SMTP tests against local servers. |
 | `docs/swift.md` | The engine in Swift: setting it up in the app, and every call by area. |
 | `docs/push.md` | Push for new mail on iOS: the push server's client, the Gmail watch and Graph subscription, and what the notification extension reads. |
 | `docs/links.md` | Links to an email (`hitechcloud-mail://message/<Message-ID>`, as Apple Mail's `message://`): the link, the store's Message-ID index, and how each provider is asked for the rest. |
+| `docs/local-store.md` | The encrypted SQLite mail store on the device: its tables, sync, search and background fill. |
+| `docs/vi/` | The guides in Vietnamese: introduction, developer usage and technical reference. |
 | `CHANGELOG.md`, `docs/releasing.md` | What changed in each version, and how a release is made. |
 
 ## Checking a change

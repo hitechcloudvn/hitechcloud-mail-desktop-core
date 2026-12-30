@@ -6,8 +6,8 @@ A release is one command on the maintainer's Mac:
 ./scripts/release 0.2.0
 ```
 
-It checks the engine, builds `HiTechCloudMailFFI.xcframework.zip`, points `Package.swift` at it, tags `v0.2.0` and publishes
-the GitHub Release with the zip and the changelog as its notes. Nothing is released by pushing to `main`.
+It checks the engine, builds `HiTechCloudMailFFI.xcframework.zip` and `HiTechCloudMailCoreAndroid.zip`, points `Package.swift` at it, tags `v0.2.0` and publishes
+the GitHub Release with both zips and the changelog as its notes. Nothing is released by pushing to `main`.
 
 You need Xcode 26, rustup's stable toolchain with the iOS targets (`rustup target add aarch64-apple-ios
 aarch64-apple-ios-sim`) and the Android ones (`rustup target add aarch64-linux-android x86_64-linux-android`),
@@ -34,19 +34,19 @@ review it (in `$EDITOR` when set). It never releases without notes.
 
 ## What the command does
 
-It stops at the first problem, and nothing is committed or pushed until the zip is built and `Package.swift` points at
+It stops at the first problem, and nothing is committed or pushed until the zips are built and `Package.swift` points at
 it (a stop puts the versions and `Package.swift` back).
 
 1. **Checks** that you're on `main`, clean (except `CHANGELOG.md`) and in sync with GitHub, the version is
-   `X.Y.Z` and newer than the last tag, the tag is free, `gh` is signed in, and rustup's stable toolchain has the iOS
+   `X.Y.Z` or `X.Y.Z-hitechcloud.N` and newer than the last tag, the tag is free, `gh` is signed in, and rustup's stable toolchain has the iOS
    targets, `rustfmt` and `clippy`.
 2. **Changelog**, as above.
 3. **Version:** sets `version` in `crates/hitechcloud-mail-core/Cargo.toml` and `crates/hitechcloud-mail-ffi/Cargo.toml` and refreshes
    `Cargo.lock`, before anything is built, so `core_version()` in the released engine says the tag's version.
 4. **Format, lint and test:** `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace`.
-5. **XCFramework:** `./scripts/build-ios-core.sh --release-zip`, and its checksum. It stops if the regenerated
-   `Sources/HiTechCloudMailCore/HiTechCloudMailCore.swift` differs from the committed one: bindings are committed with the change that
+5. **XCFramework and Android zip:** `./scripts/build-ios-core.sh --release-zip` and `./scripts/build-android-core.sh --release-zip`,
+   and their checksums. It stops if the regenerated Swift or Kotlin API differs from the committed one: bindings are committed with the change that
    needed them.
 6. **Package.swift:** sets `releaseURL` to
    `https://github.com/hitechcloudvn/hitechcloud-mail-desktop-core/releases/download/v<version>/HiTechCloudMailFFI.xcframework.zip` and
@@ -54,8 +54,8 @@ it (a stop puts the versions and `Package.swift` back).
 7. **Commit and tag:** commits `chore(release): v<version>` (`CHANGELOG.md`, `Package.swift`, both crates'
    `Cargo.toml` and `Cargo.lock`), tags `v<version>`, and pushes the tag. `main` takes changes only through a pull
    request, so the commit isn't pushed there; the apps read a release by its tag.
-8. **GitHub Release:** publishes `v<version>` with the zip and the changelog section, then downloads the zip back and
-   checks it against `Package.swift`. It prints the release's address and the lines for the apps.
+8. **GitHub Release:** publishes `v<version>` with both zips and the changelog section, then downloads them back and
+   checks them against the checksums. It prints the release's address and the lines for the apps.
 9. **Pull request:** pushes the release commit as `release/v<version>` and prints the link that opens its pull request
    into `main`. Merge it before the next release, so `main` has the version, the changelog section and `Package.swift`.
 

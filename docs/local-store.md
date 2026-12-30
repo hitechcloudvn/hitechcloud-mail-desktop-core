@@ -2,7 +2,7 @@
 
 Issue: hitechcloudvn/hitechcloud-mail-desktop#53. Status: the engine side is implemented in
 `crates/hitechcloud-mail-core/src/mailstore/` (with its tests in `mailstore/tests.rs`); the desktop
-moves to it next, the iOS app after.
+uses it. The iOS and Android apps still keep their lists in the record store (`listing`).
 
 ## Goals
 
@@ -452,7 +452,7 @@ db.set_window(Window::TwoYears)?;          // shorter prunes now; longer, the fi
 for choice in Window::ALL { /* the Settings row */ }
 
 // Upkeep. Disk.
-db.prune()?;                               // the window and the 1 GB of bodies (sync runs it)
+db.prune()?;                               // the window (sync runs it)
 db.clear_soon();                           // or mailstore::clear(&store), as
                                            //   accounts::clear_kept_mail now does
 db.flush(deadline);                        // quitting
@@ -462,7 +462,7 @@ db.close();                                // store::wipe does it when signing o
 Errors are `anyhow`, as elsewhere in the crate. `client` is `&mail::Client`
 (`dyn Provider`), so Gmail and IMAP accounts take the same calls.
 
-## FFI (iOS)
+## FFI (iOS and Android)
 
 Unchanged for now: `refresh_mailbox`, `load_more`, `cached_threads` keep using
 `listing::refresh` and `more` over the record store, so the iOS app works as it does. The
@@ -492,10 +492,9 @@ the Swift bindings regenerated then.
 
 ## Decisions
 
-1. Bodies: 1 GB per account, a constant for now. Only bodies are pruned by it, oldest
-   opened first.
+1. The window is the one limit: there is no separate budget for bodies.
 2. The window bounds what is kept, whatever brought it in, and how far the fill goes.
    Scrolling past it works from the server. Drafts, the outbox, snoozes and scheduled
    sends are never pruned.
-3. iOS keeps its current functions (`refresh_mailbox`, `load_more`, `cached_threads`). It
-   moves to the store after the desktop has shipped it.
+3. iOS keeps its current functions (`refresh_mailbox`, `load_more`, `cached_threads`). The
+   FFI does not offer the store yet.
