@@ -4,6 +4,8 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.141-hitechcloud.1] - 2026-12-30
+
 ### Breaking
 
 - `mail::Provider::done_is_archive` is now `done_label`, the one label Done is, where it is one, and `mail::View::takes_on` takes that label instead of a `bool`. The Swift and Kotlin APIs are unchanged.

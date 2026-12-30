@@ -55,6 +55,7 @@ pub use copies::{CombinedRows, CopyOutcome, RowCopy};
 pub use dns::{DnsError, DnsResolver, MxRecord, use_dns_resolver};
 pub use engine::Engine;
 pub use error::{AppPasswordProvider, HiTechCloudMailError};
+pub use filters::{FilterProblem, MailFilter};
 pub use links::{
     LeftList, MailtoDraft, Unsubscribe, fetch_remote_image, is_hitechcloud_mail_link,
     leave_mailing_list, message_link, parse_mailto, parse_message_link, unsubscribe_action,
@@ -85,6 +86,7 @@ pub use signature_pictures::{
     signature_html_shown, signature_picture_data_uri, signature_picture_html,
 };
 pub use system_contacts::{ContactEmail, FoundPerson, SystemContact};
+pub use templates::{DeletedTemplate, MailTemplate, TemplateError};
 pub use types::*;
 pub use watching::ChangeWatch;
 
