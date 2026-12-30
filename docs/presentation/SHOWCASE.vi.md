@@ -8,6 +8,8 @@ Lõi thư mà mọi ứng dụng HiTechCloud Mail đều chạy, viết bằng R
 
 Tải về: [PowerPoint](hitechcloud-mail-desktop-core-vi.pptx) · [PDF](hitechcloud-mail-desktop-core-vi.pdf)
 
+Bộ đầy đủ: [PowerPoint](hitechcloud-mail-desktop-core-day-du-vi.pptx) · [PDF](hitechcloud-mail-desktop-core-day-du-vi.pdf) · [Catalog](hitechcloud-mail-desktop-core-catalog-vi.pdf) · [Sổ tay kỹ thuật](hitechcloud-mail-desktop-core-so-tay-ky-thuat-vi.pdf) · [Tài liệu tiếng Việt](../vi/README.md)
+
 ## Một lõi thay vì bốn
 
 | Trước đây | Với dự án này |

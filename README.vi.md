@@ -8,6 +8,8 @@ Thư viện này lo mọi việc về thư trừ màn hình: tài khoản, đồ
 
 **Showcase**: [tính năng, luồng xử lý, thành phần](docs/presentation/SHOWCASE.vi.md) · **Bài giới thiệu**: [PowerPoint](docs/presentation/hitechcloud-mail-desktop-core-vi.pptx), [PDF](docs/presentation/hitechcloud-mail-desktop-core-vi.pdf)
 
+**Tài liệu đầy đủ**: [mục lục](docs/vi/README.md) · [giới thiệu](docs/vi/GIOI-THIEU.md) · [hướng dẫn sử dụng](docs/vi/HUONG-DAN-SU-DUNG.md) · [kỹ thuật](docs/vi/KY-THUAT.md) · trình chiếu [PowerPoint](docs/presentation/hitechcloud-mail-desktop-core-day-du-vi.pptx), [PDF](docs/presentation/hitechcloud-mail-desktop-core-day-du-vi.pdf) · [catalog](docs/presentation/hitechcloud-mail-desktop-core-catalog-vi.pdf) · [sổ tay kỹ thuật](docs/presentation/hitechcloud-mail-desktop-core-so-tay-ky-thuat-vi.pdf)
+
 <p align="center"><img src="docs/presentation/images/features-vi.png" alt="Lõi lo những gì: Tài khoản; Thư; Gửi thư; Độ tin cậy; Trên máy; Bí mật"></p>
 
 ## Cách hoạt động
