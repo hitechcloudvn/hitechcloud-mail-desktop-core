@@ -4,6 +4,8 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.142-hitechcloud.1] - 2026-12-30
+
 ### Added
 
 - **Vietnamese is known to the engine.** The question before a message that speaks of a file goes without one knows Vietnamese ("đính kèm", "gửi kèm"), and a subject marked "TL:", "Trả lời:" or "Chuyển tiếp:" gets no second mark in front.
