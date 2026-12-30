@@ -1,7 +1,7 @@
 # Push
 
 New mail on iOS the moment it arrives, through HiTechCloud Mail's push server (`https://push-mail.hitechcloud.vn`, the
-[push](https://github.com/hitechcloudvn/push) repo). The server's API (its endpoints, limits and the
+[push](https://github.com/hitechcloudvn/hitechcloud-mail-push) repo). The server's API (its endpoints, limits and the
 APNs payloads it sends) is the push contract, kept with the server; this page is the engine's side
 of it. Only the iOS app uses push: the Mac app's sign-ins ask for what they always have.
 
