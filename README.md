@@ -1,12 +1,26 @@
+<p align="center"><img src="docs/presentation/images/banner-en.png" alt="hitechcloud-mail-core: The mail engine that every HiTechCloud Mail app runs, in Rust and without a UI"></p>
+
 # hitechcloud-mail-core
 
 **English** · [Tiếng Việt](README.vi.md)
+
+This library handles everything about mail that is not a screen: accounts, sync, search, the encrypted store, sending, signatures and sender checks. The desktop app uses it as a Rust crate, iOS and Android through Swift and Kotlin bindings, HarmonyOS through a Node-API module. It is a modified version of an open source engine, credited below.
+
+**Showcase**: [features, flow, components](docs/presentation/SHOWCASE.md) · **Overview deck**: [PowerPoint](docs/presentation/hitechcloud-mail-desktop-core-en.pptx), [PDF](docs/presentation/hitechcloud-mail-desktop-core-en.pdf)
+
+<p align="center"><img src="docs/presentation/images/features-en.png" alt="What the engine handles: Accounts; Mail; Sending; Trust; On the device; Secrets"></p>
+
+## How it works
+
+<p align="center"><img src="docs/presentation/images/flow-en.png" alt="Core crate → FFI crate → Release → Apps"></p>
+
+## Origin
 
 <!-- hitechcloud:keep -->
 > **HiTechCloud Mail** is a modified version of [Nimbra core](https://github.com/nimbra-mail/core) by Luan Gjokaj and the Nimbra contributors, rebranded by [HiTechCloud](https://hitechcloud.vn). It keeps upstream's license (GPL-3.0-or-later, [LICENSE](LICENSE)) and full history; what changed is in [CHANGES-HITECHCLOUD.md](CHANGES-HITECHCLOUD.md) and [NOTICE](NOTICE).
 <!-- /hitechcloud:keep -->
 
-The mail engine behind HiTechCloud Mail, without any UI, in Rust. Every app runs it:
+## Who uses it
 
 | App | How it uses the engine |
 | --- | --- |
@@ -15,7 +29,7 @@ The mail engine behind HiTechCloud Mail, without any UI, in Rust. Every app runs
 | [iPhone and iPad](https://github.com/hitechcloudvn/hitechcloud-mail-ios) | Swift package over a prebuilt XCFramework (UniFFI) |
 | [HarmonyOS](https://github.com/hitechcloudvn/hitechcloud-mail-harmony) | Node-API module for ArkTS |
 
-What it does:
+## What it does
 
 - **Accounts.** Gmail, Microsoft, IMAP and SMTP, and JMAP, with the servers found from the address. Gmail and Outlook can sign in through HiTechCloud ID, so the apps carry no provider's key.
 - **Mail.** MIME, threads, labels and folders, search, filters, inbox categories, Gatekeeper, blocked senders, scam warnings.
@@ -122,3 +136,7 @@ Questions or ideas? Talk to us on [HiTechCloud Support](https://support.hitechcl
 ## License
 
 HiTechCloud Mail is free software, licensed under the GNU General Public License v3.0 or later ([LICENSE](LICENSE)), with an additional permission for app stores ([APP_STORE_EXCEPTION.md](APP_STORE_EXCEPTION.md)): anyone may ship HiTechCloud Mail or a fork through the App Store, Google Play or the Microsoft Store, as long as its source stays available under the same license. Versions released before this change were MIT ([docs/license-history/MIT-LICENSE.txt](docs/license-history/MIT-LICENSE.txt)).
+
+## Project documents
+
+[License](LICENSE) · [Notices](NOTICE) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Support](SUPPORT.md) · [Changelog](CHANGELOG.md)
