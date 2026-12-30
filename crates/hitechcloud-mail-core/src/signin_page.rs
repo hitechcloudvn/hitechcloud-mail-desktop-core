@@ -10,6 +10,19 @@ use base64::Engine;
 pub enum Outcome {
     Connected,
     Cancelled,
+    /// Refused: by the provider, or by HiTechCloud ID. The app says why.
+    Refused,
+}
+
+impl Outcome {
+    /// How a sign-in ended that came back with `error`.
+    pub(crate) fn of(error: &str) -> Self {
+        if crate::oauth::cancelled(error) {
+            Self::Cancelled
+        } else {
+            Self::Refused
+        }
+    }
 }
 
 /// The policy the page is served with: inline styles, and images and fonts from the page
@@ -43,6 +56,12 @@ pub fn html(outcome: Outcome) -> String {
             "Sign-in",
             "cancelled.",
             "Nothing was changed. You can close this tab and try again from HiTechCloud Mail.",
+        ),
+        Outcome::Refused => (
+            "Sign-in didn’t work",
+            "Sign-in",
+            "didn’t work.",
+            "Your account was not connected. Go back to HiTechCloud Mail to see why. You can close this tab.",
         ),
     };
     let (light, dark) = (data("image/png", ICON_LIGHT), data("image/png", ICON_DARK));
@@ -128,6 +147,9 @@ mod tests {
         let cancelled = html(Outcome::Cancelled);
         assert!(cancelled.contains("<em>cancelled.</em>"));
         assert!(cancelled.contains("Nothing was changed"));
+        let refused = html(Outcome::Refused);
+        assert!(refused.contains("<em>didn’t work.</em>"));
+        assert!(!refused.contains("cancelled"));
     }
 
     #[test]

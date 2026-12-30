@@ -754,7 +754,7 @@ enum Redirect {
     /// Not the redirect (another path, a wrong `state`, a favicon): answered 404, ignored.
     Ignore,
     Code(String),
-    /// Microsoft sent the user back with an error.
+    /// The user was sent back with an error: its code, for `oauth::refusal`.
     Failed(String),
 }
 
@@ -778,11 +778,7 @@ fn redirect(request_line: &str, state: &str) -> Redirect {
         return Redirect::Ignore;
     }
     if let Some(error) = param("error") {
-        return Redirect::Failed(if error == "access_denied" {
-            "Sign-in was cancelled.".to_string()
-        } else {
-            format!("Microsoft reported: {}", sanitize(&error))
-        });
+        return Redirect::Failed(error);
     }
     match param("code").filter(|code| !code.is_empty()) {
         Some(code) => Redirect::Code(code),
@@ -947,11 +943,13 @@ impl SignIn {
     /// Returns who signed in and its sign-in, which is not saved anywhere yet (see
     /// `Tokens::saved_as`).
     pub fn finish(self, config: &Config) -> Result<(SignedIn, Tokens)> {
-        let code = self.wait_for_code()?;
-        self.authorization.exchange(config, &code)
+        let callback = self.wait_for_callback()?;
+        self.authorization.finish(config, &callback)
     }
 
-    fn wait_for_code(&self) -> Result<String> {
+    /// The whole address the browser came back to: beside the code, HiTechCloud ID names the
+    /// mailbox in it.
+    fn wait_for_callback(&self) -> Result<String> {
         let deadline = Instant::now() + SIGN_IN_TIMEOUT;
         loop {
             if Instant::now() > deadline {
@@ -989,13 +987,14 @@ impl SignIn {
                 respond(&stream, "404 Not Found", "Not found.");
                 None
             }
-            Redirect::Failed(reason) => {
-                respond_page(&stream, crate::signin_page::Outcome::Cancelled);
-                Some(Err(anyhow!(reason)))
+            Redirect::Failed(error) => {
+                respond_page(&stream, crate::signin_page::Outcome::of(&error));
+                Some(Err(anyhow!(crate::oauth::refusal("Microsoft", &error))))
             }
-            Redirect::Code(code) => {
+            Redirect::Code(_) => {
                 respond_page(&stream, crate::signin_page::Outcome::Connected);
-                Some(Ok(code))
+                let target = request_line.split_whitespace().nth(1)?;
+                Some(Ok(format!("{}{target}", self.authorization.redirect_uri)))
             }
         }
     }
@@ -1266,11 +1265,11 @@ mod tests {
         // An error with the right state ends the wait; with another, it is ignored.
         assert_eq!(
             get("/?error=access_denied&error_description=x&state=abcDEF_123-x"),
-            Redirect::Failed("Sign-in was cancelled.".into())
+            Redirect::Failed("access_denied".into())
         );
         assert_eq!(
             get("/?error=server_error%0D%0A<b>&state=abcDEF_123-x"),
-            Redirect::Failed("Microsoft reported: server_errorb".into())
+            Redirect::Failed("server_error\r\n<b>".into())
         );
         assert_eq!(get("/?error=access_denied&state=nope"), Redirect::Ignore);
     }
@@ -1305,7 +1304,18 @@ mod tests {
             };
             ask(host, &format!("/?code=M.C9&state={state}"))
         });
-        assert_eq!(pending.wait_for_code().unwrap(), "M.C9");
+        let callback = pending.wait_for_callback().unwrap();
+        assert!(callback.starts_with(&format!("http://localhost:{port}/?")));
+        assert_eq!(
+            crate::oauth::code(
+                &pending.authorization.redirect_uri,
+                &callback,
+                &pending.authorization.state,
+                "Microsoft",
+            )
+            .unwrap(),
+            "M.C9"
+        );
         assert!(browser.join().unwrap().starts_with("HTTP/1.1 200"));
     }
 
