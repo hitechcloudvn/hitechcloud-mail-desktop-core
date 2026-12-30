@@ -10,8 +10,8 @@ import Foundation
 import PackageDescription
 
 /// The release the package points at when there is no local build.
-let releaseURL = "https://github.com/hitechcloudvn/hitechcloud-mail-desktop-core/releases/download/v0.1.141-hitechcloud.1/HiTechCloudMailFFI.xcframework.zip"
-let releaseChecksum = "96ebad08a58dbfc9a9e760fe023e009da14170b92971166fefbf7cec97a98737"
+let releaseURL = "https://github.com/hitechcloudvn/hitechcloud-mail-desktop-core/releases/download/v0.1.142-hitechcloud.1/HiTechCloudMailFFI.xcframework.zip"
+let releaseChecksum = "f9e0715f63ab477c9e1c8a85369020d25e07f6efca947a52246526c7cebb97ad"
 
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let localBuild = FileManager.default.fileExists(atPath: "\(packageDir)/HiTechCloudMailFFI.xcframework")

@@ -44,6 +44,7 @@
 //! - `links`: links to an email by its Message-ID (`hitechcloud-mail://message/…`, as Apple Mail's
 //!   `message://`), found again through the store's index and each provider
 //!   (`docs/links.md`).
+//! - `grouping`: which conversations share a row where mail is grouped by sender.
 //! - `system_contacts`: Apple Contacts as the app hands them over, for suggestions, people
 //!   search and sender pictures.
 //! - `push` (iOS only): new mail pushed the moment it arrives, through HiTechCloud Mail's push server
@@ -71,6 +72,7 @@ pub mod filters;
 pub mod gmail;
 mod gmail_batch;
 pub mod graph;
+pub mod grouping;
 pub mod hitechcloud_id;
 mod http;
 mod imap_compress;

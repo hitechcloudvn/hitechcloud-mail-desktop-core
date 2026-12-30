@@ -1,6 +1,6 @@
 [package]
 name = "hitechcloud-mail-ffi"
-version = "0.1.141-hitechcloud.1"
+version = "0.1.142-hitechcloud.1"
 edition = "2024"
 description = "HiTechCloud Mail's mail engine for Swift: a UniFFI facade over hitechcloud-mail-core."
 license = "GPL-3.0-or-later"

@@ -4,6 +4,28 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+### Breaking
+
+- `mail::Cast` has a new public field, `written_to`: code that builds one names it, or ends with `..Cast::default()`. The Swift and Kotlin APIs only gain fields with defaults.
+
+### Added
+
+- **A mailbox's conversations grouped by sender.** `grouping` says whom a conversation is with (`entry_of`, from the new `Cast::written_to`), which mailboxes are grouped (`groups_senders`), looks through the mail kept in a `MailStore` (`sender_rows`, `groups`) and finds a sender's older conversations on the server (`sender_page`). For the apps, `Engine::sender_groups` groups the rows a list shows, `Engine::sender_threads` pages through one sender's conversations, `ThreadRow` has `written_to`, and the preference is `Preferences::group_by_sender`, off at first and in the settings backup. Thanks, [dvasyliev](https://github.com/dvasyliev).
+
+### Fixed
+
+- The first page of each mailbox kept by an earlier version, by `listing::refresh` or in a `MailStore` (All Mail aside), is listed afresh once, so that its conversations of several messages join their sender's group without waiting for new mail. Thanks, [dvasyliev](https://github.com/dvasyliev).
+- A kept label deleted on the server no longer stops an account from syncing when its kept mailboxes are listed again.
+- People in spam are no longer suggested as recipients after a search that finds mail in Spam.
+
+### Merged
+
+<!-- hitechcloud:keep -->
+- Nimbra core up to v0.1.143 (nimbra-mail/core, commit b0bd620).
+<!-- /hitechcloud:keep -->
+
+## [0.1.142-hitechcloud.1] - 2026-12-30
+
 ### Added
 
 - **Vietnamese is known to the engine.** The question before a message that speaks of a file goes without one knows Vietnamese ("đính kèm", "gửi kèm"), and a subject marked "TL:", "Trả lời:" or "Chuyển tiếp:" gets no second mark in front.
