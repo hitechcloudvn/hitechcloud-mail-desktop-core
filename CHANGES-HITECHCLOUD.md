@@ -27,6 +27,10 @@ Rebranded as HiTechCloud Mail. The engine's behaviour is upstream's; only names 
 2. Added verified brand logos: `bimi/mark.rs` checks the Verified Mark Certificate a BIMI record names, against the roots in `bimi/roots.pem` (DigiCert, GlobalSign, SSL.com, each taken from its authority's own server).
 3. Added the authorities Mozilla trusts for email alone to S/MIME on Linux, iOS and Android: `smime/email_roots.pem`, from NSS's certdata.txt (MPL 2.0), written by `scripts/update-email-roots.py`.
 
+## 2026-12-30: merged upstream 0.1.141
+
+1. Merged upstream core up to `v0.1.141` (commit `0e22ceb`, 2026-12-29).
+
 ## Keeping up with upstream
 
 ```sh

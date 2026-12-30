@@ -223,19 +223,24 @@ impl View {
 
     /// Whether a changed thread is in this mailbox. A shared mailbox's (`SHARED`) is in its
     /// own folders' alone. Done is Gmail's: see `takes_on` for an account whose Done is
-    /// its Archive folder.
+    /// one folder or label.
     pub fn takes(&self, thread: &Summary, label_id: Option<&str>) -> bool {
-        self.takes_on(thread, label_id, false)
+        self.takes_on(thread, label_id, None)
     }
 
-    /// `takes`, on an account whose Done is its Archive folder alone when `archive_done`
-    /// (`Provider::done_is_archive`): mail filed in another folder is not in it.
-    pub fn takes_on(&self, thread: &Summary, label_id: Option<&str>, archive_done: bool) -> bool {
+    /// `takes`, on an account whose Done is one label alone when `done_label` names it
+    /// (`Provider::done_label`): mail filed elsewhere is not in it.
+    pub fn takes_on(
+        &self,
+        thread: &Summary,
+        label_id: Option<&str>,
+        done_label: Option<&str>,
+    ) -> bool {
         if !matches!(self, View::Label(_)) && thread.labels.iter().any(|l| l == SHARED) {
             return false;
         }
-        if archive_done && *self == View::Done {
-            return thread.labels.iter().any(|l| l == "ARCHIVE");
+        if let (Some(done), View::Done) = (done_label, self) {
+            return thread.labels.iter().any(|l| l == done);
         }
         // Gmail searches message by message: one that qualifies brings its thread.
         let none_of = |out: &[&str]| {
@@ -485,6 +490,23 @@ impl std::fmt::Display for OtherMailbox {
 
 impl std::error::Error for OtherMailbox {}
 
+/// On Gmail over IMAP with All Mail hidden from IMAP: a label can't come off mail whose
+/// only copy is in that label's own folder (the inbox's, for Done), as Gmail ignores that,
+/// and there is no folder to move it into. Not made; nothing was changed.
+#[derive(Debug)]
+pub struct AllMailHidden;
+
+impl std::fmt::Display for AllMailHidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "Gmail can't take mail out of a mailbox while All Mail is hidden from IMAP. In \
+             Gmail's settings, under Labels, turn on Show in IMAP for All Mail.",
+        )
+    }
+}
+
+impl std::error::Error for AllMailHidden {}
+
 /// Not made, and worth making again later by itself: the server could not be reached
 /// (`Offline`), said to slow down (`RateLimited`) or had no room for the request (`Busy`).
 pub fn retry_later(error: &anyhow::Error) -> bool {
@@ -568,9 +590,42 @@ impl std::fmt::Display for Answered {
 
 impl std::error::Error for Answered {}
 
+type Hook = std::cell::RefCell<Option<Box<dyn FnMut()>>>;
+
 std::thread_local! {
-    static DELIVERED: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
-        const { std::cell::RefCell::new(None) };
+    static DELIVERED: Hook = const { std::cell::RefCell::new(None) };
+    static STORED: Hook = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `work` with `hook` in `place`, called once on this thread: when the provider says so
+/// (`call`), else when `work` returns `Ok`. Never when it fails before.
+fn hooked<T, E>(
+    place: &'static std::thread::LocalKey<Hook>,
+    hook: impl FnMut() + 'static,
+    work: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    /// Takes the hook back however `work` ends (a panic too), so later work on this thread
+    /// never calls it.
+    struct Clear(&'static std::thread::LocalKey<Hook>);
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            self.0.with(|d| d.borrow_mut().take());
+        }
+    }
+    place.with(|d| *d.borrow_mut() = Some(Box::new(hook)));
+    let _clear = Clear(place);
+    let result = work();
+    if result.is_ok() {
+        // Still here when the provider did not say so itself.
+        call(place);
+    }
+    result
+}
+
+fn call(place: &'static std::thread::LocalKey<Hook>) {
+    if let Some(mut hook) = place.with(|d| d.borrow_mut().take()) {
+        hook();
+    }
 }
 
 /// Runs `send` with `hook` called (once, on this thread) as soon as the server has taken
@@ -581,29 +636,29 @@ pub fn when_delivered<T, E>(
     hook: impl FnMut() + 'static,
     send: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
-    /// Takes the hook back however `send` ends (a panic too), so a later send on this
-    /// thread never calls it.
-    struct Clear;
-    impl Drop for Clear {
-        fn drop(&mut self) {
-            DELIVERED.with(|d| d.borrow_mut().take());
-        }
-    }
-    DELIVERED.with(|d| *d.borrow_mut() = Some(Box::new(hook)));
-    let _clear = Clear;
-    let result = send();
-    if result.is_ok() {
-        // Still here when the provider did not say so itself (it was taken with the reply).
-        delivered();
-    }
-    result
+    hooked(&DELIVERED, hook, send)
 }
 
 /// The server took the message being sent (see [`when_delivered`]).
 pub(crate) fn delivered() {
-    if let Some(mut hook) = DELIVERED.with(|d| d.borrow_mut().take()) {
-        hook();
-    }
+    call(&DELIVERED);
+}
+
+/// Runs `save` (a [`Provider::save_draft`]) with `hook` called (once, on this thread) as soon
+/// as the server has the draft: on IMAP before what follows it (taking the earlier save out,
+/// reading Drafts again), so the app can say it is saved while that still runs; on the others,
+/// when `save` returns `Ok`. Never when the draft was not saved. The draft's new id comes only
+/// with what `save` returns: until then, it is not to be saved over again.
+pub fn when_stored<T, E>(
+    hook: impl FnMut() + 'static,
+    save: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    hooked(&STORED, hook, save)
+}
+
+/// The server has the draft being saved (see [`when_stored`]).
+pub(crate) fn stored() {
+    call(&STORED);
 }
 
 /// A row, fresh, for either kind of id: a thread's (`Provider::summary`), or for a message
@@ -3517,12 +3572,12 @@ pub trait Provider: Send + Sync {
     fn folders_only(&self) -> bool {
         false
     }
-    /// Whether Done is the account's Archive folder alone (an IMAP server that keeps mail in
-    /// folders), rather than all mail outside Inbox, Sent, Drafts, Spam and Trash (Gmail,
-    /// JMAP): mail filed in another folder is then not in Done (`View::takes_on`). Not
-    /// blocking.
-    fn done_is_archive(&self) -> bool {
-        false
+    /// The one label Done is, where it is one: ARCHIVE on an IMAP server that keeps mail in
+    /// folders, or on Gmail the label chosen for Archive in Settings. `None`: all mail
+    /// outside Inbox, Sent, Drafts, Spam and Trash (Gmail, JMAP). Mail filed elsewhere is
+    /// then not in Done (`View::takes_on`). Not blocking.
+    fn done_label(&self) -> Option<String> {
+        None
     }
     /// The folder doing each job that Settings can give another one (`settings::Mailboxes`),
     /// named as it would be as one of the user's labels: its label id then, which is what
