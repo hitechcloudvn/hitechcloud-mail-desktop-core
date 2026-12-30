@@ -103,11 +103,13 @@ const OLDER_REPLIES: usize = 50;
 /// How long a search's total stands for its count (`SearchTotals`).
 const SEARCH_TOTAL_FRESH: Duration = Duration::from_secs(2 * 60);
 /// The connections a search uses side by side: the account's own, and spare ones kept
-/// for searches (servers allow ten or more per account; IDLE has one more).
+/// for searches and draft saves (servers allow ten or more per account; IDLE has one more).
 const SEARCH_CONNECTIONS: usize = 3;
 /// A spare connection unused this long is opened anew: servers end idle ones (after 30
 /// minutes at the least, RFC 3501 5.4).
 const SPARE_IDLE: Duration = Duration::from_secs(10 * 60);
+/// A draft save that takes this long says in the log where the time went.
+const SLOW_SAVE: Duration = Duration::from_secs(3);
 /// After the server refused a spare connection, none is opened for this long.
 const SPARE_REFUSED_FOR: Duration = Duration::from_secs(15 * 60);
 /// Changes kept in the feed: older positions answer `HistoryExpired`.
@@ -3347,8 +3349,8 @@ pub struct Client {
     /// One lock per folder, held while its index is brought up to date or extended: two
     /// connections never index the same folder at once (one would undo the other's work).
     folder_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    /// Spare connections a search keeps, to search folders side by side, and when each
-    /// was last used.
+    /// Spare connections a search keeps, to search folders side by side, and a draft save
+    /// while the connection is busy (`with_beside`); and when each was last used.
     spares: Mutex<Vec<(Connection, Instant)>>,
     /// When the server last refused one (`open_spare`).
     spare_refused: Mutex<Option<Instant>>,
@@ -3924,6 +3926,44 @@ impl Client {
             Ok(mut slot) => self.run_on(&mut slot, true, work),
             Err(_) => self.run_on(&mut self.reader.lock().unwrap(), true, work),
         }
+    }
+
+    /// `with`, for filing a message (a draft, a copy in Sent): while the connection is busy
+    /// (a look at every folder can hold it for tens of seconds), on a spare one instead. Not
+    /// on the reader connection: a draft with large files would keep a message from opening
+    /// for as long as it uploads. Without a spare to be had, it waits as `with` does.
+    fn with_beside<R>(
+        &self,
+        again: bool,
+        work: impl FnMut(&mut Connection) -> Result<R>,
+    ) -> Result<R> {
+        // A shared mailbox has its one connection alone (`shared_mailbox`), and work in the
+        // background its own.
+        if self.delegate.is_some() || crate::quota::current() == crate::quota::Priority::Background
+        {
+            return self.with(again, work);
+        }
+        if let Ok(mut slot) = self.connection.try_lock() {
+            return self.run_on(&mut slot, again, work);
+        }
+        let kept = {
+            let mut spares = self.spares.lock().unwrap();
+            spares.retain(|(_, used)| used.elapsed() < SPARE_IDLE);
+            spares.pop().map(|(spare, _)| spare)
+        };
+        let resets = self.watch.resets();
+        let spare = kept
+            .and_then(|mut spare| spare.alive(resets).then_some(spare))
+            .or_else(|| self.open_spare());
+        let Some(spare) = spare else {
+            return self.with(again, work);
+        };
+        let mut slot = Some(spare);
+        let done = self.run_on(&mut slot, again, work);
+        if let Some(spare) = slot {
+            self.spares.lock().unwrap().push((spare, Instant::now()));
+        }
+        done
     }
 
     /// `with` on this connection slot. Work given up on while it waited for the slot, or
@@ -5897,6 +5937,12 @@ impl Client {
             View::Spam => of(Role::Junk),
             // Gmail's servers: Done, All Mail, Starred and search read All Mail, which has
             // every message once.
+            // With a label chosen for Done to add, Done is that label's.
+            View::Done if let Some(label) = self.gmail_archive() => folders
+                .iter()
+                .filter(|f| f.role == Role::Label && f.label() == label)
+                .cloned()
+                .collect(),
             View::Done | View::Starred | View::AllMail | View::Search if all_mail => of(Role::All),
             View::Done => of(Role::Archive),
             // A tag: the folders Starred looks in, where its messages are wherever they are.
@@ -8505,38 +8551,72 @@ impl Client {
         if adding.is_empty() && removing.is_empty() {
             return Ok(());
         }
-        let mut one: BTreeMap<&str, &(Folder, u32, Entry)> = BTreeMap::new();
-        for copy in copies
-            .iter()
-            .filter(|c| !matches!(c.0.role, Role::Trash | Role::Junk))
-        {
-            let kept = one.entry(&copy.2.message_id).or_insert(copy);
-            if copy.0.role == Role::All {
-                *kept = copy;
-            }
-        }
-        let chosen: Vec<(Folder, u32, Entry)> = one.values().map(|c| (*c).clone()).collect();
-        let list = |named: &[(String, String)]| {
+        // A folder of a label added (the inbox, for Undo), to move a copy into where its own
+        // folder's label comes off (`gmail_copies`).
+        let into = adding.iter().find_map(|(id, _)| {
+            folders
+                .iter()
+                .find(|f| matches!(f.role, Role::Label | Role::Inbox) && f.label() == *id)
+        });
+        let removed: Vec<String> = removing.iter().map(|(id, _)| id.clone()).collect();
+        let list = |named: &[(String, String)], but: &str| {
             named
                 .iter()
+                .filter(|(id, _)| id != but)
                 .map(|(_, name)| name.as_str())
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        for (folder, uids) in group(&chosen) {
+        let picked = gmail_copies(copies, &removed, into.is_some());
+        // With All Mail hidden, a copy that keeps its folder's label has nowhere to go.
+        let hidden = !folders.iter().any(|f| f.role == Role::All);
+        let stuck =
+            |c: &(Folder, u32, Entry)| c.0.role != Role::All && removed.contains(&c.0.label());
+        if hidden && picked.iter().any(|(c, moves)| !moves && stuck(c)) {
+            bail!(crate::mail::AllMailHidden);
+        }
+        let changed: HashSet<&str> = picked
+            .iter()
+            .map(|(c, _)| c.2.message_id.as_str())
+            .collect();
+        let mut one = Vec::new();
+        for (copy, moves) in picked {
+            if !moves {
+                one.push(copy.clone());
+                continue;
+            }
+            // Gmail takes the label of the folder a copy is read in off only by moving it:
+            // into the added label's folder, its other changes first.
+            let into = into.expect("a folder to move into");
+            let (adds, removes) = (
+                list(&adding, &into.label()),
+                list(&removing, &copy.0.label()),
+            );
+            if !adds.is_empty() {
+                held.store(&copy.0.name, &[copy.1], format!("+X-GM-LABELS ({adds})"));
+            }
+            if !removes.is_empty() {
+                held.store(&copy.0.name, &[copy.1], format!("-X-GM-LABELS ({removes})"));
+            }
+            held.move_to(copy, &into.name);
+        }
+        for (folder, uids) in group(&one) {
             if !adding.is_empty() {
-                held.store(&folder, &uids, format!("+X-GM-LABELS ({})", list(&adding)));
+                held.store(
+                    &folder,
+                    &uids,
+                    format!("+X-GM-LABELS ({})", list(&adding, "")),
+                );
             }
             if !removing.is_empty() {
                 held.store(
                     &folder,
                     &uids,
-                    format!("-X-GM-LABELS ({})", list(&removing)),
+                    format!("-X-GM-LABELS ({})", list(&removing, "")),
                 );
             }
         }
         // The messages' labels, in every copy indexed.
-        let changed: HashSet<&str> = one.keys().copied().collect();
         let mut state = self.state.lock().unwrap();
         for (folder, uid, entry) in copies {
             if !changed.contains(entry.message_id.as_str()) {
@@ -8564,7 +8644,7 @@ impl Client {
     /// IDLE listens, the feed looks at Drafts only every `SLOW_SYNC`, so a draft sent or
     /// discarded stayed in HiTechCloud Mail's Drafts for up to five minutes after the server let it go.
     fn drafts_changed(&self) {
-        let _ = self.with(true, |connection| {
+        let _ = self.with_beside(true, |connection| {
             if let Some(drafts) = self.folder(connection, Role::Drafts)? {
                 self.sync_folder(connection, &drafts)?;
             }
@@ -8711,7 +8791,7 @@ impl Client {
     fn remove_draft_now(&self, id: &str) -> Result<()> {
         let (folder, validity, uid) = parse_key(id)?;
         let message_id = self.draft_message_id(id);
-        self.with(false, |connection| {
+        self.with_beside(false, |connection| {
             #[cfg(test)]
             Self::cut_by(&self.cut_removal, connection)?;
             let mailbox = Self::select(connection, &folder)?;
@@ -9160,14 +9240,17 @@ impl Client {
     }
 
     /// Puts a message in a folder; its key there (when the server says, or it is found).
+    /// `began` is set once it has a connection to do it on.
     fn append(
         &self,
         role: Role,
         raw: &[u8],
         message_id: &str,
         flags: &[::imap::types::Flag<'static>],
+        began: &std::cell::Cell<Instant>,
     ) -> Result<Option<String>> {
-        self.with(false, |connection| {
+        self.with_beside(false, |connection| {
+            began.set(Instant::now());
             let Some(folder) = self.folder(connection, role)? else {
                 bail!(
                     "This account has no {} folder.",
@@ -10300,15 +10383,19 @@ impl Provider for Client {
     }
 
     fn save_draft(&self, id: Option<&str>, outgoing: &Outgoing) -> Result<SavedDraft> {
+        let asked = Instant::now();
         let extra = self.kept_files(id, outgoing)?;
         let from = self.sender(outgoing);
         let message_id = crate::mail::new_message_id(&from.address)?;
         let raw = outgoing.to_rfc822_from(&from, &message_id, true, &extra, &self.keys())?;
+        let built = Instant::now();
+        let connected = std::cell::Cell::new(built);
         let appended = self.append(
             Role::Drafts,
             &raw,
             &message_id,
             &[::imap::types::Flag::Draft, ::imap::types::Flag::Seen],
+            &connected,
         );
         let key = match appended {
             // The connection broke or timed out once the draft may have reached the server.
@@ -10321,13 +10408,29 @@ impl Provider for Client {
             saved.truncate(SAVED_DRAFTS_KEPT - 1);
             saved.push_front((key.clone(), message_id.clone()));
         }
+        let stored = Instant::now();
+        crate::mail::stored();
         if let Some(old) = id {
             let _ = self.remove_draft(old);
         }
         self.take_out_left();
         self.take_out_unconfirmed(id, outgoing);
         self.writes.fetch_add(1, Ordering::Relaxed);
+        let removed = Instant::now();
         self.drafts_changed();
+        if asked.elapsed() >= SLOW_SAVE {
+            let ms = |from: Instant, to: Instant| to.duration_since(from).as_millis();
+            eprintln!(
+                "hitechcloud-mail: a slow draft save ({} KB): its files {} ms, a connection {} ms, \
+                 storing it {} ms, taking the earlier one out {} ms, reading Drafts {} ms",
+                raw.len() / 1024,
+                ms(asked, built),
+                ms(built, connected.get()),
+                ms(connected.get(), stored),
+                ms(stored, removed),
+                removed.elapsed().as_millis(),
+            );
+        }
         let thread_id = parse_key(&key)
             .ok()
             .and_then(|(folder, _, uid)| self.thread_of(&folder, uid))
@@ -10553,9 +10656,14 @@ impl Provider for Client {
             .collect()
     }
 
-    fn done_is_archive(&self) -> bool {
-        // Gmail's servers list Done from All Mail (`view_folders`).
-        !self.servers.is_gmail()
+    fn done_label(&self) -> Option<String> {
+        // Gmail's servers list Done from All Mail, or the label chosen for it
+        // (`view_folders`).
+        if self.servers.is_gmail() {
+            self.gmail_archive().map(str::to_string)
+        } else {
+            Some("ARCHIVE".to_string())
+        }
     }
 
     fn folders_only(&self) -> bool {
@@ -12116,6 +12224,37 @@ fn unquoted(text: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Owned(plain)
+}
+
+/// On Gmail's servers, the copy of each message that `gmail_relabel` changes, out of Trash
+/// and Spam: All Mail's where it is indexed, else one in a folder whose label stays, else
+/// any. With it, whether it is to be moved: Gmail leaves the label of the folder a copy
+/// is read in where a STORE takes it off (the inbox's, with All Mail hidden from IMAP), so
+/// such a copy moves into a folder of a label added (`moves_into`), where there is one.
+fn gmail_copies<'a>(
+    copies: &'a [(Folder, u32, Entry)],
+    removed: &[String],
+    moves_into: bool,
+) -> Vec<(&'a (Folder, u32, Entry), bool)> {
+    let stuck = |c: &(Folder, u32, Entry)| c.0.role != Role::All && removed.contains(&c.0.label());
+    let rank = |c: &(Folder, u32, Entry)| match c.0.role {
+        Role::All => 2,
+        _ if !stuck(c) => 1,
+        _ => 0,
+    };
+    let mut one: BTreeMap<&str, &(Folder, u32, Entry)> = BTreeMap::new();
+    for copy in copies
+        .iter()
+        .filter(|c| !matches!(c.0.role, Role::Trash | Role::Junk))
+    {
+        let kept = one.entry(&copy.2.message_id).or_insert(copy);
+        if rank(copy) > rank(kept) {
+            *kept = copy;
+        }
+    }
+    one.into_values()
+        .map(|copy| (copy, moves_into && stuck(copy)))
+        .collect()
 }
 
 /// A label as X-GM-LABELS takes it in a STORE: `\Inbox` for INBOX, a label by its
@@ -21152,6 +21291,128 @@ mod tests {
         assert!(!row.unread);
     }
 
+    /// On Gmail with All Mail hidden from IMAP, a message only in the inbox is moved into the
+    /// label Done adds: a STORE there leaves `\\Inbox` on it. A copy elsewhere is changed in
+    /// place, as before.
+    #[test]
+    fn gmail_done_moves_an_inbox_copy_when_all_mail_is_hidden() {
+        let folder = |name: &str, role| Folder {
+            name: name.into(),
+            role,
+            shared: None,
+        };
+        let (inbox, kept, all) = (
+            folder("INBOX", Role::Inbox),
+            folder("Google Archive", Role::Label),
+            folder("[Gmail]/All Mail", Role::All),
+        );
+        let copy =
+            |f: &Folder, uid: u32| (f.clone(), uid, entry("<a@x>", "t", i64::from(uid), true));
+        let inbox_only = [copy(&inbox, 1)];
+        let removed = ["INBOX".to_string()];
+        let picked = |copies: &[(Folder, u32, Entry)], into| {
+            gmail_copies(copies, &removed, into)
+                .into_iter()
+                .map(|(c, moves)| (c.0.name.clone(), moves))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(picked(&inbox_only, true), [("INBOX".to_string(), true)]);
+        // Nowhere to move it: changed in place, as before.
+        assert_eq!(picked(&inbox_only, false), [("INBOX".to_string(), false)]);
+        // Another copy whose label stays, or All Mail's, is changed instead.
+        let labelled = [copy(&inbox, 1), copy(&kept, 2)];
+        assert_eq!(
+            picked(&labelled, true),
+            [("Google Archive".to_string(), false)]
+        );
+        let shown = [copy(&inbox, 1), copy(&kept, 2), copy(&all, 3)];
+        assert_eq!(
+            picked(&shown, true),
+            [("[Gmail]/All Mail".to_string(), false)]
+        );
+        // Undo: out of the label's folder, back into the inbox.
+        let client = Client::new(
+            String::new(),
+            String::new(),
+            crate::servers::gmail("ana@gmail.com"),
+            Credential::Password(String::new()),
+        );
+        let moves = |copy: (Folder, u32, Entry), add: &str, remove: &str| {
+            let mut held = Held::default();
+            let folders = [inbox.clone(), kept.clone()];
+            client
+                .gmail_relabel(&mut held, &folders, &[copy], &[add], &[remove])
+                .unwrap();
+            assert!(held.stores.is_empty(), "a move alone does it");
+            held.moves
+        };
+        let way = |from: &Folder, to: &Folder| (from.name.clone(), to.name.clone());
+        let label = kept.label();
+        assert_eq!(
+            moves(copy(&inbox, 1), &label, "INBOX"),
+            [(way(&inbox, &kept), vec![1])]
+        );
+        assert_eq!(
+            moves(copy(&kept, 2), "INBOX", &label),
+            [(way(&kept, &inbox), vec![2])]
+        );
+    }
+
+    /// On Gmail's servers with a label chosen for Archive, Done is that label alone; on
+    /// other servers it is the Archive folder.
+    #[test]
+    fn done_is_the_label_chosen_for_archive_on_gmail() {
+        let client = |servers| {
+            Client::new(
+                String::new(),
+                String::new(),
+                servers,
+                Credential::Password(String::new()),
+            )
+        };
+        let gmail = || client(crate::servers::gmail("ana@gmail.com"));
+        assert_eq!(gmail().done_label(), None);
+        let work = label_id("Work");
+        let chosen = crate::settings::Mailboxes {
+            archive: Some(work.clone()),
+            ..Default::default()
+        };
+        assert_eq!(gmail().with_mailboxes(chosen).done_label(), Some(work));
+        let own = Servers {
+            imap: Server::new("mail.example.com", 993, Security::Tls),
+            smtp: Server::new("mail.example.com", 465, Security::Tls),
+            ..crate::servers::gmail("ana@example.com")
+        };
+        assert_eq!(client(own).done_label().as_deref(), Some("ARCHIVE"));
+    }
+
+    /// On Gmail with All Mail hidden and no label to move into, Done on mail only in the
+    /// inbox says why it can't, rather than seeming to work.
+    #[test]
+    fn gmail_done_with_all_mail_hidden_and_nowhere_to_move_says_so() {
+        let client = Client::new(
+            String::new(),
+            String::new(),
+            crate::servers::gmail("ana@gmail.com"),
+            Credential::Password(String::new()),
+        );
+        let folder = |name: &str, role| Folder {
+            name: name.into(),
+            role,
+            shared: None,
+        };
+        let inbox = folder("INBOX", Role::Inbox);
+        let copies = [(inbox.clone(), 1, entry("<a@x>", "t", 1, true))];
+        let done = |folders: &[Folder]| {
+            let mut held = Held::default();
+            client.gmail_relabel(&mut held, folders, &copies, &[], &["INBOX"])
+        };
+        let error = done(std::slice::from_ref(&inbox)).unwrap_err();
+        assert!(error.is::<crate::mail::AllMailHidden>());
+        // All Mail shown (its copy not indexed yet): changed as before.
+        assert!(done(&[inbox.clone(), folder("[Gmail]/All Mail", Role::All)]).is_ok());
+    }
+
     /// On Gmail's servers, Done adds the label chosen for Archive; Undo takes it off only
     /// where Done added it.
     #[test]
@@ -24016,6 +24277,56 @@ mod live {
         let second = c.save_draft(Some(&first.id), &out("Second")).unwrap();
         assert_eq!(held_in(&c, "Drafts"), 1, "the earlier copy stayed");
         assert_eq!(c.draft(&second.id).unwrap().subject, "Second");
+    }
+
+    /// A draft saves while the connection is busy, without waiting, and is said to be stored
+    /// before the earlier save is taken out.
+    #[test]
+    #[ignore]
+    fn live_xdraft_saves_while_the_connection_is_busy() {
+        let user = format!("xbusy{}@example.org", std::process::id());
+        let c = client(&user);
+        let out = |s: &str| Outgoing {
+            to: "ana@example.com".into(),
+            subject: s.into(),
+            body: "x".into(),
+            ..Default::default()
+        };
+        let first = c.save_draft(None, &out("First")).unwrap();
+        let other = client(&user);
+        let (told, in_drafts) = std::sync::mpsc::channel();
+        let busy = Duration::from_secs(5);
+        let (asked, saved) = std::thread::scope(|scope| {
+            let (held, holding) = std::sync::mpsc::channel();
+            let c = &c;
+            scope.spawn(move || {
+                c.with(true, |_| {
+                    held.send(()).unwrap();
+                    std::thread::sleep(busy);
+                    Ok(())
+                })
+                .unwrap();
+            });
+            holding.recv().unwrap();
+            let asked = Instant::now();
+            let stored = move || {
+                let count = other.with(true, |x| {
+                    Client::select(x, "Drafts")?;
+                    Ok(x.session.uid_search("ALL")?.len())
+                });
+                told.send(count.unwrap()).unwrap();
+            };
+            let saved =
+                crate::mail::when_stored(stored, || c.save_draft(Some(&first.id), &out("Second")));
+            (asked.elapsed(), saved.unwrap())
+        });
+        assert!(asked < busy, "waited {asked:?}");
+        assert_eq!(in_drafts.try_iter().collect::<Vec<_>>(), [2]);
+        assert!(!saved.thread_id.is_empty());
+        let (rows, _) = c.threads_page(View::Drafts, None, 30, None).unwrap();
+        let subjects: Vec<_> = rows.iter().map(|r| r.subject.as_str()).collect();
+        assert_eq!(subjects, ["Second"]);
+        assert_eq!(c.spares.lock().unwrap().len(), 1, "the spare is kept");
     }
 
     /// Saving while IDLE listens.
