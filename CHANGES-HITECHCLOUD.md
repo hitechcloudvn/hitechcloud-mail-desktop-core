@@ -35,6 +35,10 @@ Rebranded as HiTechCloud Mail. The engine's behaviour is upstream's; only names 
 
 1. Merged upstream core up to `v0.1.143` (commit `b0bd620`, 2026-12-30): mail grouped by sender.
 
+## 2026-12-31: merged upstream 0.1.144
+
+1. Merged upstream core up to `v0.1.144` (commit `c44fe27`, 2026-12-30): a message from one account can be put into a folder of another.
+
 ## Keeping up with upstream
 
 ```sh
