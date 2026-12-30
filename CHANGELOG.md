@@ -4,6 +4,8 @@ Changes to the mail engine (the `hitechcloud-mail-core` crate) and its Swift API
 
 ## [Unreleased]
 
+## [0.1.143-hitechcloud.1] - 2026-12-30
+
 ### Breaking
 
 - `mail::Cast` has a new public field, `written_to`: code that builds one names it, or ends with `..Cast::default()`. The Swift and Kotlin APIs only gain fields with defaults.
