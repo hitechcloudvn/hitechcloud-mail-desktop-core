@@ -450,6 +450,9 @@ struct Entry {
     /// indexed before it was read, until `reshape` reads it (in the inbox alone).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shape: Option<crate::sorting::Shape>,
+    /// Of high importance (`mail::urgent`). False for one indexed before it was read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    urgent: bool,
     /// Its size as the server says it (RFC822.SIZE), which may be an estimate. `None` for
     /// one indexed before it was kept, until the fill asks for it (`Client::threads`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -868,6 +871,10 @@ struct State {
     /// in one folder (`Client::folders_only`).
     #[serde(default)]
     one_folder: bool,
+    /// Zoho's keywords are read (`Client::reads_keywords`): false in an index kept before
+    /// they were, whose folders each have every flag read once (`Indexed::keywords_read`).
+    #[serde(default)]
+    zoho_keywords: bool,
     /// The `sorting::VERSION` its inbox threads were last told of as changed by, for kept
     /// lists to take the categories that version gives (`Client::resort`).
     #[serde(default)]
@@ -1001,6 +1008,7 @@ impl Default for State {
             origins: HashMap::new(),
             kept_from: HashMap::new(),
             one_folder: false,
+            zoho_keywords: true,
             sorted: crate::sorting::VERSION,
             known: None,
             namespaces: None,
@@ -3372,6 +3380,12 @@ pub struct Client {
     search_totals: Mutex<SearchTotals>,
     /// What the server makes of the words in a search, by what asked it (`Asked::probe`).
     heeds: Mutex<HashMap<String, Heeds>>,
+    /// The server answers a UID SEARCH KEYWORD with nothing, or not all, though messages
+    /// have the keyword: iCloud always, any other once caught at it (`tagged_uids`), until
+    /// the app restarts. A tag's messages are then found from the folders' flags.
+    keywords_unfound: AtomicBool,
+    /// Where they are, each folder's tagged messages as last read (`read_tags`), by name.
+    tags_read: Mutex<HashMap<String, TagsRead>>,
     /// The folders, found once per connection.
     folders: Mutex<Option<Vec<Folder>>>,
     /// The folders as last listed, kept past a dropped connection (`role_folders`).
@@ -3726,6 +3740,7 @@ impl Client {
     }
 
     pub fn new(account: String, email: String, servers: Servers, credential: Credential) -> Self {
+        let keywords_unfound = AtomicBool::new(servers.imap.is_icloud());
         Client {
             account,
             email,
@@ -3744,6 +3759,8 @@ impl Client {
             answer_most: ANSWER_MOST,
             search_totals: Mutex::default(),
             heeds: Mutex::default(),
+            keywords_unfound,
+            tags_read: Mutex::default(),
             folders: Mutex::new(None),
             listed: Mutex::new(Vec::new()),
             listed_at: Mutex::new(None),
@@ -4264,7 +4281,10 @@ impl Client {
     /// indexed in its own folders, at most `TAGS_MOST`; and each one's name
     /// (`State::tag_shown`).
     fn known_tags(&self) -> BTreeMap<String, (String, String)> {
-        let state = self.state.lock().unwrap();
+        Self::known_tags_in(&self.state.lock().unwrap())
+    }
+
+    fn known_tags_in(state: &State) -> BTreeMap<String, (String, String)> {
         let mut tags: BTreeMap<String, String> = state
             .tags
             .iter()
@@ -4467,7 +4487,7 @@ impl Client {
     }
 
     /// Takes the tag `key` off every message of the account's own folders that has it, and
-    /// gives each `to` instead where given (a rename): per folder a UID SEARCH KEYWORD and
+    /// gives each `to` instead where given (a rename): per folder a search (`tagged_uids`) and
     /// UID STOREs, side by side (`each_folder`). The index is changed to match, each thread
     /// changed goes in the feed, and the old tag is not listed again (`State::tags_gone`).
     fn retag(&self, key: &str, to: Option<&str>) -> Result<()> {
@@ -4484,9 +4504,8 @@ impl Client {
                 .into_iter()
                 .filter(|f| f.shared.is_none())
                 .collect();
-            let criteria = format!("KEYWORD {old}");
             self.each_folder(connection, &folders, |connection, folder| {
-                let found = Self::search_uids(connection, folder, &criteria)?;
+                let found = self.tagged_uids(connection, folder, key, &old)?;
                 let validity = connection.validity;
                 let mut uids: Vec<u32> = found.into_iter().collect();
                 uids.sort_unstable();
@@ -4561,13 +4580,9 @@ impl Client {
 
     /// Whether messages' keywords are read into the index as tags (`Entry::keywords`):
     /// not on Gmail's servers, whose labels are folders, nor on Proton Mail Bridge, whose
-    /// labels are folders too, nor on Zoho, which keeps each message in one folder
-    /// (`folders_only`), nor in a shared mailbox read on its own.
+    /// labels are folders too, nor in a shared mailbox read on its own.
     fn reads_keywords(&self) -> bool {
-        !self.servers.is_gmail()
-            && !self.servers.imap.is_zoho()
-            && !self.is_bridge()
-            && self.delegate.is_none()
+        !self.servers.is_gmail() && !self.is_bridge() && self.delegate.is_none()
     }
 
     /// Takes what a SELECT of one of the account's own folders said of keywords: the
@@ -5714,6 +5729,7 @@ impl Client {
                             Vec::new()
                         },
                         shape: Some(headers.shape),
+                        urgent: headers.urgent,
                         size: fetch.size,
                         gmail_thread: None,
                     },
@@ -7096,7 +7112,88 @@ impl Client {
     /// may be that, a good part of the folder or any with more asked than words, is
     /// checked once for each kind of word (`Asked::probe`): words no message has must find
     /// nothing. Where they do only without `CHARSET UTF-8`, searches go without it.
+    /// A tag searched for where the server does not find keywords (`keywords_unfound`) is
+    /// found from the messages' flags, and the server asked for the rest (`tag_groups`).
     fn search_asked(
+        &self,
+        connection: &mut Connection,
+        folder: &Folder,
+        asked: &Asked,
+    ) -> Result<Option<HashSet<u32>>> {
+        let tags = self.tags_asked(asked);
+        if let Some(query) = asked.query.as_ref().filter(|_| !tags.is_empty())
+            && let Some(having) = self.tags_unfound(connection, folder, &tags)?
+        {
+            let (rest, groups) = tag_groups(query, &tags);
+            let mut ask = |query: &Query| -> Result<Option<HashSet<u32>>> {
+                let criteria = imap_criteria(query, crate::query::today(), &|_| None)?;
+                let criteria = criteria.unwrap_or_else(|| "ALL".to_string());
+                self.ask_server(connection, folder, &Asked::new(query, criteria, false))
+            };
+            let Some(mut found) = ask(&rest)? else {
+                return Ok(None);
+            };
+            for group in &groups {
+                if found.is_empty() {
+                    break;
+                }
+                let others = match &group.others {
+                    Some(others) => match ask(others)? {
+                        Some(others) => others,
+                        None => return Ok(None),
+                    },
+                    None => HashSet::new(),
+                };
+                found.retain(|uid| others.contains(uid) || group.takes(*uid, &having));
+            }
+            return Ok(Some(found));
+        }
+        self.ask_server(connection, folder, asked)
+    }
+
+    /// The tags `asked` names: each name as typed, with its key and its keyword as the
+    /// server spells it.
+    fn tags_asked(&self, asked: &Asked) -> HashMap<String, (String, String)> {
+        let terms = asked.query.iter().flat_map(|query| query.terms());
+        terms
+            .filter_map(|term| match &term.what {
+                What::In(Place::Named(name)) => {
+                    let keyword = self.tag_named(name)?;
+                    Some((name.clone(), (keyword_key(&keyword), keyword)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The UIDs of a folder's messages with each of these tags, by key, where the server
+    /// does not find keywords (`keywords_unfound`); `None` where it does, as far as is
+    /// known once asked for each (`tagged_uids`).
+    fn tags_unfound(
+        &self,
+        connection: &mut Connection,
+        folder: &Folder,
+        tags: &HashMap<String, (String, String)>,
+    ) -> Result<Option<HashMap<String, HashSet<u32>>>> {
+        loop {
+            let known = self.keywords_unfound.load(Ordering::Relaxed);
+            let mut having = HashMap::new();
+            for (key, keyword) in tags.values() {
+                let found = self.tagged_uids(connection, folder, key, keyword)?;
+                having.insert(key.clone(), found);
+            }
+            if known {
+                return Ok(Some(having));
+            }
+            if !self.keywords_unfound.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
+            // Caught at it just now: the tags asked for before that are read again.
+        }
+    }
+
+    /// `search_asked`, all of it asked of the server.
+    fn ask_server(
         &self,
         connection: &mut Connection,
         folder: &Folder,
@@ -7458,6 +7555,60 @@ impl Client {
             .collect()
     }
 
+    /// The UIDs of a folder's messages with a tag (`key`, spelt `keyword`): a SELECT and a
+    /// UID SEARCH KEYWORD. iCloud keeps keywords but answers that search with nothing, so a
+    /// message the index has with the tag and the search does not find has its flags read:
+    /// the tag still there, the server's searches for keywords are not to be gone by
+    /// (`keywords_unfound`), and every message's flags are read instead (`read_tags`).
+    fn tagged_uids(
+        &self,
+        connection: &mut Connection,
+        folder: &Folder,
+        key: &str,
+        keyword: &str,
+    ) -> Result<HashSet<u32>> {
+        let mailbox = Self::select(connection, &folder.name)?;
+        if mailbox.exists == 0 {
+            return Ok(HashSet::new());
+        }
+        let validity = mailbox.uid_validity.unwrap_or(0);
+        if !self.keywords_unfound.load(Ordering::Relaxed) {
+            let found = Self::uid_search(connection, &format!("KEYWORD {keyword}"))?;
+            let missed: Vec<u32> = {
+                let state = self.state.lock().unwrap();
+                let known = state.folders.get(&folder.name);
+                known
+                    .filter(|known| known.uid_validity == validity)
+                    .into_iter()
+                    .flat_map(|known| &known.messages)
+                    .filter(|(uid, entry)| {
+                        !found.contains(uid) && entry.keywords.iter().any(|k| k == key)
+                    })
+                    .map(|(uid, _)| *uid)
+                    .collect()
+            };
+            if !still_tagged(&mut connection.session, &missed, key)? {
+                return Ok(found);
+            }
+            eprintln!(
+                "hitechcloud-mail: the mail server does not find keywords it has; tags are read from \
+                 the messages' flags"
+            );
+            self.keywords_unfound.store(true, Ordering::Relaxed);
+        }
+        let highest = mailbox
+            .highest_mod_seq
+            .filter(|_| connection.abilities.condstore);
+        let kept = self.tags_read.lock().unwrap().remove(&folder.name);
+        let read = read_tags(&mut connection.session, kept, validity, highest)?;
+        let found = read.having(key);
+        self.tags_read
+            .lock()
+            .unwrap()
+            .insert(folder.name.clone(), read);
+        Ok(found)
+    }
+
     /// Searches a folder for a tag's keyword (`key`, spelt `keyword`) for its mailbox's
     /// first page (`page`): its newest `SEARCH_MATCHES` matches are fetched for the index
     /// when it does not have them, and what the index has of the tag there is set to what
@@ -7474,11 +7625,10 @@ impl Client {
         if !is_tag_keyword(keyword) {
             bail!("unexpected tag id");
         }
-        let criteria = format!("KEYWORD {keyword}");
         loop {
             crate::quota::go_on()?;
             let generation = self.state.lock().unwrap().gmail_inbox_generation;
-            let found = Self::search_uids(connection, folder, &criteria)?;
+            let found = self.tagged_uids(connection, folder, key, keyword)?;
             let validity = connection.validity;
             let indexed = self
                 .state
@@ -8216,7 +8366,7 @@ impl Client {
             let (tagging, untagging) = (tags(add), tags(remove));
             if !tagging.is_empty() || !untagging.is_empty() {
                 let refused = self.state.lock().unwrap().keywords_ok == Some(false);
-                if !self.reads_keywords() || self.folders_only() || refused || shared {
+                if !self.reads_keywords() || refused || shared {
                     bail!("This mail server does not keep tags.");
                 }
                 for (sign, keywords) in [('+', &tagging), ('-', &untagging)] {
@@ -9808,6 +9958,12 @@ impl Provider for Client {
             if self.servers.is_gmail() && unlabelled && !saved.folders.is_empty() {
                 saved.format = 0;
             }
+            if self.servers.imap.is_zoho() && !saved.zoho_keywords {
+                for known in saved.folders.values_mut() {
+                    known.keywords_read = false;
+                }
+                saved.zoho_keywords = true;
+            }
             if self.watch.known().is_none() {
                 self.watch.keep_known(saved.known.clone());
             }
@@ -10704,11 +10860,21 @@ impl Provider for Client {
             .map(|f| folder_label(f, &hierarchy, &namespaces, proton, &self.servers.imap.host))
             .collect();
         if self.keeps_tags() {
-            labels.extend(
-                self.known_tags()
-                    .into_iter()
-                    .map(|(key, (_, name))| Label::tag(tag_id(&key), name)),
-            );
+            // Read and kept under one lock, so a tag deleted meanwhile is not put back.
+            let mut state = self.state.lock().unwrap();
+            let tags = Self::known_tags_in(&state);
+            // Listed once, it stays when the last message loses it, until it is deleted:
+            // a folder's FLAGS say so of it on most servers, but not on every one (Zoho).
+            for (key, (spelling, _)) in &tags {
+                // Deleted here before, and on a message again since.
+                state.tags_gone.remove(key);
+                if !state.tags.contains_key(key) {
+                    state.tags.insert(key.clone(), spelling.clone());
+                }
+            }
+            drop(state);
+            labels
+                .extend((tags.into_iter()).map(|(key, (_, name))| Label::tag(tag_id(&key), name)));
         }
         crate::listing::sort_labels(&mut labels);
         Ok(labels)
@@ -10722,12 +10888,10 @@ impl Provider for Client {
     }
 
     /// Where the server lets a client make its own keywords (the inbox's PERMANENTFLAGS
-    /// have `\*`), on a server that is not Gmail's or Proton Mail Bridge, and that keeps
-    /// a message in more than one folder (`folders_only`).
+    /// have `\*`), on a server that is not Gmail's or Proton Mail Bridge. One that keeps
+    /// each message in one folder (`folders_only`) may too: a tag moves nothing.
     fn keeps_tags(&self) -> bool {
-        self.reads_keywords()
-            && !self.folders_only()
-            && self.state.lock().unwrap().keywords_ok == Some(true)
+        self.reads_keywords() && self.state.lock().unwrap().keywords_ok == Some(true)
     }
 
     /// Known here (`State::tags`) until a message gets it: nothing goes to the server.
@@ -12165,10 +12329,9 @@ fn again(error: &anyhow::Error) -> anyhow::Error {
             account: account.clone(),
         }
         .into()
-    } else if error.is::<Offline>() || error.chain().any(|c| c.is::<Offline>()) {
+    } else if crate::mail::marked::<Offline>(error) {
         anyhow!("{error:#}").context(Offline)
-    } else if error.is::<crate::mail::Busy>() || error.chain().any(|c| c.is::<crate::mail::Busy>())
-    {
+    } else if crate::mail::marked::<crate::mail::Busy>(error) {
         anyhow!("{error:#}").context(crate::mail::Busy)
     } else {
         anyhow!("{error:#}").context(RateLimited)
@@ -12466,6 +12629,91 @@ fn falls_short(fetched: &::imap::types::Fetches, highest: u64) -> bool {
     fetched.iter().filter_map(|f| f.mod_seq()).max() < Some(highest)
 }
 
+/// Whether any of the newest of these messages has the tag `key` on the server, by its
+/// flags.
+fn still_tagged<T: Read + Write>(
+    session: &mut ::imap::Session<T>,
+    uids: &[u32],
+    key: &str,
+) -> Result<bool> {
+    // In UID order, as the index has them: a sample is enough to catch the server at it.
+    let newest = &uids[uids.len().saturating_sub(UIDS_AT_ONCE)..];
+    if newest.is_empty() {
+        return Ok(false);
+    }
+    let fetched = session.uid_fetch(uid_set(newest), "(UID FLAGS)")?;
+    Ok(fetched.iter().any(|fetch| {
+        fetch.uid.is_some_and(|uid| newest.contains(&uid))
+            && keywords_of(fetch.flags()).iter().any(|k| k == key)
+    }))
+}
+
+/// A folder's tagged messages, read from the flags of all it has (`read_tags`).
+struct TagsRead {
+    validity: u32,
+    /// Its HIGHESTMODSEQ then, where the server says it.
+    mod_seq: Option<u64>,
+    /// The tags (`keywords_of`) of each message that has any, by UID. One gone since may
+    /// still be here: nothing is found or changed at its UID.
+    tags: HashMap<u32, Vec<String>>,
+}
+
+impl TagsRead {
+    fn take(&mut self, fetched: &::imap::types::Fetches) {
+        for fetch in fetched.iter() {
+            let Some(uid) = fetch.uid else { continue };
+            let tags = keywords_of(fetch.flags());
+            if tags.is_empty() {
+                self.tags.remove(&uid);
+            } else {
+                self.tags.insert(uid, tags);
+            }
+        }
+    }
+
+    fn having(&self, key: &str) -> HashSet<u32> {
+        self.tags
+            .iter()
+            .filter(|(_, tags)| tags.iter().any(|tag| tag == key))
+            .map(|(uid, _)| *uid)
+            .collect()
+    }
+}
+
+/// The tagged messages of the folder selected, whose UIDVALIDITY and HIGHESTMODSEQ the
+/// SELECT said: as `kept` when nothing changed since, with what changed where the server
+/// tells it, else from every message's flags.
+fn read_tags<T: Read + Write>(
+    session: &mut ::imap::Session<T>,
+    kept: Option<TagsRead>,
+    validity: u32,
+    highest: Option<u64>,
+) -> Result<TagsRead> {
+    const FLAGS: &str = "(UID FLAGS)";
+    if let Some(mut kept) = kept
+        && kept.validity == validity
+        && let (Some(since), Some(now)) = (kept.mod_seq, highest)
+    {
+        if since == now {
+            return Ok(kept);
+        }
+        if let Some(changed) = changed_since(session, "1:*", FLAGS, since, false)?
+            && !falls_short(&changed, now)
+        {
+            kept.take(&changed);
+            kept.mod_seq = highest;
+            return Ok(kept);
+        }
+    }
+    let mut read = TagsRead {
+        validity,
+        mod_seq: highest,
+        tags: HashMap::new(),
+    };
+    read.take(&session.uid_fetch("1:*", FLAGS)?);
+    Ok(read)
+}
+
 /// Takes out of the index the messages the server no longer has, noting their threads and
 /// returning their identities so Gmail's other indexed copies can lose the folder's label.
 fn drop_gone(
@@ -12760,7 +13008,7 @@ fn with_message_id<S: Read + Write>(
 
 /// How many messages with one Message-ID are read to find the same one. Past these the
 /// message is sent: twice there is better than not at all.
-const SAME_MOST: usize = 5;
+pub(crate) const SAME_MOST: usize = 5;
 
 /// The first of `uids` in the selected folder that is the message `raw` (its headers read
 /// as `head`), not only one with its Message-ID: the sender writes that, and some give it to
@@ -12788,7 +13036,7 @@ fn same_message<S: Read + Write>(
 /// Whether `there` is the message `raw`: sent by the same person at the same time, with the
 /// same subject and body. The other headers may differ, as each server on the way to an
 /// account adds its own.
-fn same_mail(there: &[u8], raw: &[u8], head: &crate::mime::Headers) -> bool {
+pub(crate) fn same_mail(there: &[u8], raw: &[u8], head: &crate::mime::Headers) -> bool {
     crate::mime::headers(there).is_some_and(|other| {
         other.timestamp_ms == head.timestamp_ms
             && other.from.address == head.from.address
@@ -13355,6 +13603,7 @@ fn summary(id: &str, copies: &[(&Folder, &Entry)], recipient: bool) -> Summary {
             .collect(),
         has_attachments,
         has_invite,
+        urgent: latest.is_some_and(|m| m.urgent),
         people,
         shapes: messages.iter().map(|m| m.shape).collect(),
     }
@@ -13749,6 +13998,7 @@ const TAGS_MOST: usize = 500;
 /// `$MDNSent`, Thunderbird's `$label1`) and any system flag (`\Seen`).
 const NOT_TAGS: &[&str] = &[
     "junk",
+    "junkrecorded",
     "nonjunk",
     "notjunk",
     "forwarded",
@@ -15104,11 +15354,15 @@ fn imap_criteria(
             parts.push(either);
         }
     }
-    Ok(if !parts.is_empty() {
-        Some(parts.join(" "))
+    if !parts.is_empty() {
+        let criteria = parts.join(" ");
+        if criteria.len() > MAX_SEARCH_COMMAND {
+            bail!("{}", crate::query::TOO_LONG);
+        }
+        Ok(Some(criteria))
     } else {
-        query.has_place().then(|| "ALL".to_string())
-    })
+        Ok(query.has_place().then(|| "ALL".to_string()))
+    }
 }
 
 /// A search as a server is asked it (`Client::search_asked`).
@@ -15201,6 +15455,57 @@ impl Asked {
             files: files.filter(|_| !gmail),
         }
     }
+}
+
+/// Words of a search joined by OR, a tag among them (`tag_groups`).
+struct TagGroup {
+    /// The key of each tag named, and whether the message must be without it.
+    tags: Vec<(String, bool)>,
+    /// The other words, for the server to find.
+    others: Option<Query>,
+}
+
+impl TagGroup {
+    /// Whether the message at `uid` is as one of the tags asks, `having` the UIDs with each.
+    fn takes(&self, uid: u32, having: &HashMap<String, HashSet<u32>>) -> bool {
+        self.tags.iter().any(|(key, not)| {
+            let has = having.get(key).is_some_and(|uids| uids.contains(&uid));
+            has != *not
+        })
+    }
+}
+
+/// `query` without the groups that name a tag (`tags`, by name, with its key first), and
+/// those groups. One that names a folder too is in neither, as `imap_criteria` leaves it out.
+fn tag_groups(query: &Query, tags: &HashMap<String, (String, String)>) -> (Query, Vec<TagGroup>) {
+    let mut rest = Vec::new();
+    let mut found = Vec::new();
+    for group in &query.groups {
+        let mut named = Vec::new();
+        let mut others = Vec::new();
+        for term in &group.0 {
+            match &term.what {
+                What::In(Place::Named(name)) if tags.contains_key(name) => {
+                    named.push((tags[name].0.clone(), term.not));
+                }
+                _ => others.push(term.clone()),
+            }
+        }
+        if named.is_empty() {
+            rest.push(group.clone());
+        } else if !others
+            .iter()
+            .any(|term| matches!(term.what, What::In(_) | What::Gmail(_)))
+        {
+            found.push(TagGroup {
+                tags: named,
+                others: (!others.is_empty()).then(|| Query {
+                    groups: vec![crate::query::Group(others)],
+                }),
+            });
+        }
+    }
+    (Query { groups: rest }, found)
 }
 
 /// A word searched for with `word` in its place; `None` for what is not one.
@@ -15299,16 +15604,29 @@ fn entry_matches(
 /// What tells a message with files attached (`imap_criteria`).
 const ATTACHED: &str = "HEADER Content-Type \"multipart/mixed\"";
 
+/// The longest SEARCH criteria we send in one command, leaving room for the tag,
+/// `UID SEARCH CHARSET UTF-8 `, and CRLF under RFC 7162 section 4's 8192-octet limit.
+const MAX_SEARCH_COMMAND: usize = 8000;
+
 /// A search on Gmail's own IMAP servers: Gmail's search words (`Query::gmail`, or the
 /// app's own), through its X-GM-RAW criterion. Each run of spaces or line breaks is one
 /// space, so no line break typed reaches the command. Words that are not ASCII go as a
 /// literal (`search_text`).
 fn gmail_search(query: &str) -> Result<String> {
     let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
-    if query.is_empty() || query.len() > 2 * crate::query::MAX_LEN {
+    if query.is_empty() {
         bail!("Type something to search for.");
     }
-    Ok(format!("X-GM-RAW {}", search_text(&query)?))
+    // Gmail over IMAP advertises LITERAL- (4096 bytes); a non-ASCII literal past that
+    // would fall back in `for_server` to an 8-bit quoted string, which Gmail refuses.
+    if !query.is_ascii() && query.len() > LITERAL_MINUS_MOST {
+        bail!("{}", crate::query::TOO_LONG);
+    }
+    let criteria = format!("X-GM-RAW {}", search_text(&query)?);
+    if criteria.len() > MAX_SEARCH_COMMAND {
+        bail!("{}", crate::query::TOO_LONG);
+    }
+    Ok(criteria)
 }
 
 /// The Message-ID header of a raw message.
@@ -16189,6 +16507,110 @@ mod tests {
         assert!(falls_short(&answer(""), 12), "nothing, though it moved");
     }
 
+    /// iCloud: the keyword is kept and shown in the flags, and searching for it finds
+    /// nothing, with an OK.
+    #[test]
+    fn a_tag_the_servers_search_misses_is_still_on_its_message() {
+        let (mut session, sent) = scripted(
+            "* SEARCH\r\na3 OK done\r\n\
+             * 1 FETCH (UID 5 FLAGS (\\Flagged Waiting))\r\na4 OK done\r\n\
+             * 1 FETCH (UID 5 FLAGS (\\Flagged))\r\na5 OK done\r\n",
+        );
+        assert!(session.uid_search("KEYWORD waiting").unwrap().is_empty());
+        assert!(still_tagged(&mut session, &[5], "waiting").unwrap());
+        // Taken off elsewhere: the search was right.
+        assert!(!still_tagged(&mut session, &[5], "waiting").unwrap());
+        // Nothing missed: nothing asked.
+        assert!(!still_tagged(&mut session, &[], "waiting").unwrap());
+        assert_eq!(sent_after_sign_in(&sent).matches("UID FETCH").count(), 2);
+    }
+
+    #[test]
+    fn a_search_for_a_tag_is_split_from_what_the_server_finds() {
+        let tag = |name: &str| (name.to_string(), (name.to_string(), name.to_string()));
+        let tags = HashMap::from([tag("waiting"), tag("urgent")]);
+        let having = HashMap::from([
+            ("waiting".to_string(), HashSet::from([1, 2])),
+            ("urgent".to_string(), HashSet::from([2, 3])),
+        ]);
+        // The criteria left to the server, those of each group's other words, and which of
+        // four messages the tags alone let through.
+        let split = |text: &str| {
+            let (rest, groups) = tag_groups(&Query::parse(text).unwrap(), &tags);
+            let words = |query: &Query| {
+                imap_criteria(query, crate::query::today(), &|_| None)
+                    .unwrap()
+                    .unwrap_or_default()
+            };
+            let others: Vec<String> = groups
+                .iter()
+                .filter_map(|group| group.others.as_ref().map(words))
+                .collect();
+            let taken: Vec<u32> = (1..=4)
+                .filter(|uid| groups.iter().all(|group| group.takes(*uid, &having)))
+                .collect();
+            (words(&rest), others, taken)
+        };
+        let none = Vec::<String>::new;
+        assert_eq!(split("label:waiting"), (String::new(), none(), vec![1, 2]));
+        assert_eq!(
+            split("is:unread label:waiting"),
+            ("UNSEEN".into(), none(), vec![1, 2])
+        );
+        assert_eq!(split("-label:waiting"), (String::new(), none(), vec![3, 4]));
+        assert_eq!(
+            split("label:waiting label:urgent"),
+            (String::new(), none(), vec![2])
+        );
+        assert_eq!(
+            split("label:waiting OR label:urgent"),
+            (String::new(), none(), vec![1, 2, 3])
+        );
+        // Either the tag or a star: the server finds the star.
+        assert_eq!(
+            split("label:waiting OR is:starred"),
+            (String::new(), vec!["FLAGGED".into()], vec![1, 2])
+        );
+        // A folder's name is not a tag's.
+        let (rest, groups) = tag_groups(&Query::parse("label:clients").unwrap(), &tags);
+        assert_eq!((rest.groups.len(), groups.len()), (1, 0));
+    }
+
+    #[test]
+    fn tags_are_read_from_flags_once_then_only_what_changed() {
+        let (mut session, sent) = scripted(
+            "* 1 FETCH (UID 5 FLAGS (\\Seen waiting))\r\n\
+             * 2 FETCH (UID 6 FLAGS (\\Seen))\r\n\
+             * 3 FETCH (UID 9 FLAGS (Waiting urgent $Forwarded))\r\na3 OK done\r\n\
+             * 1 FETCH (UID 5 FLAGS (\\Seen) MODSEQ (12))\r\n\
+             * 2 FETCH (UID 6 FLAGS (urgent) MODSEQ (11))\r\na4 OK done\r\n\
+             a5 OK done\r\n\
+             * 1 FETCH (UID 5 FLAGS (waiting))\r\na6 OK done\r\n\
+             * 1 FETCH (UID 1 FLAGS (urgent))\r\na7 OK done\r\n",
+        );
+        let read = read_tags(&mut session, None, 7, Some(10)).unwrap();
+        assert_eq!(read.having("waiting"), HashSet::from([5, 9]));
+        assert_eq!(read.having("urgent"), HashSet::from([9]));
+        assert!(read.having("$forwarded").is_empty());
+        // Nothing changed: nothing asked.
+        let read = read_tags(&mut session, Some(read), 7, Some(10)).unwrap();
+        assert_eq!(read.having("waiting"), HashSet::from([5, 9]));
+        // What changed: a tag taken off, another put on, and the rest as it was.
+        let read = read_tags(&mut session, Some(read), 7, Some(12)).unwrap();
+        assert_eq!(read.having("waiting"), HashSet::from([9]));
+        assert_eq!(read.having("urgent"), HashSet::from([6, 9]));
+        // An answer that leaves the change out: every flag is read.
+        let read = read_tags(&mut session, Some(read), 7, Some(13)).unwrap();
+        assert_eq!(read.having("waiting"), HashSet::from([5]));
+        // The folder numbered anew: what was read of it says nothing.
+        let read = read_tags(&mut session, Some(read), 8, Some(13)).unwrap();
+        assert!(read.having("waiting").is_empty());
+        assert_eq!(read.having("urgent"), HashSet::from([1]));
+        let wire = sent_after_sign_in(&sent);
+        assert_eq!(wire.matches("UID FETCH").count(), 5, "{wire}");
+        assert!(wire.contains("CHANGEDSINCE 10"), "{wire}");
+    }
+
     #[test]
     fn a_reply_that_cannot_be_read_breaks_the_connection_but_is_not_being_offline() {
         // The imap crate reports a reply it cannot parse as a BYE.
@@ -16914,6 +17336,7 @@ mod tests {
             preview_due: None,
             keywords: Vec::new(),
             shape: None,
+            urgent: false,
         };
         let mut known = Indexed::default();
         for (uid, thread) in [(3, "a"), (4, "a"), (5, "a"), (7, "b"), (9, "c")] {
@@ -17027,6 +17450,7 @@ mod tests {
             preview_due: None,
             keywords: Vec::new(),
             shape: None,
+            urgent: false,
         };
         let mut known = Indexed::default();
         for (uid, thread) in [(3, "a"), (7, "b"), (12, "c"), (40, "d")] {
@@ -17387,6 +17811,59 @@ mod tests {
     fn gmail_typed(text: &str) -> Result<String> {
         let query = Query::parse(text)?;
         gmail_search(&query.gmail(crate::query::today(), crate::query::midnight))
+    }
+
+    #[test]
+    fn the_longest_search_fits_in_one_command() {
+        // The two asked for in the most words, as many as a search may have and as few.
+        for key in ["with:", "deliveredto:"] {
+            for terms in [64, 10] {
+                let long = crate::query::MAX_LEN / terms - key.len() - 1 - "@b.test".len();
+                let term = format!("{key}{}@b.test", "a".repeat(long));
+                let typed = vec![term; terms].join(" ");
+                let asked = search_criteria(&typed).unwrap().unwrap();
+                assert!(asked.len() < 8000, "{terms} {key} {}", asked.len());
+                assert!(gmail_typed(&typed).is_ok(), "{terms} {key}");
+            }
+        }
+        // Twelve subjects of a smart mailbox, a character past the 500 it could have before.
+        let twelve = ["subject:smart-mailbox-limit-test-000012"; 12].join(" OR ");
+        assert!(twelve.len() > 500);
+        assert!(search_criteria(&twelve).unwrap().is_some());
+        assert!(gmail_typed(&twelve).is_ok());
+
+        // Expanded IMAP commands and X-GM-RAW past 8000 bytes (including escaping) are
+        // refused cleanly instead of crossing RFC 7162's 8192-octet limit.
+        let many_delivered = (0..4)
+            .map(|g| {
+                let items = (0..64)
+                    .map(|i| format!("a{g}_{i}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("deliveredto:{{{items}}}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(many_delivered.len() <= crate::query::MAX_LEN);
+        let error = search_criteria(&many_delivered).unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
+
+        let empty = gmail_search("   ").unwrap_err();
+        assert!(empty.to_string().contains("Type something"), "{empty}");
+        // Escaping backslashes doubles their length; the cap is checked after escaping.
+        let escaped = gmail_search(&"\\".repeat(4500)).unwrap_err();
+        assert!(escaped.to_string().contains("too long"), "{escaped}");
+        // Non-ASCII queries on Gmail IMAP stay within LITERAL- (4096 bytes).
+        let non_ascii_ok = format!("café {}", "a".repeat(4000));
+        let ok = gmail_search(&non_ascii_ok).unwrap();
+        assert!(
+            for_server(&ok, Literal::Minus, true)
+                .unwrap()
+                .contains("+}\r\n")
+        );
+        let non_ascii_long = format!("café {}", "a".repeat(LITERAL_MINUS_MOST));
+        let over = gmail_search(&non_ascii_long).unwrap_err();
+        assert!(over.to_string().contains("too long"), "{over}");
     }
 
     #[test]
@@ -19536,6 +20013,7 @@ mod tests {
             preview_due: None,
             keywords: Vec::new(),
             shape: None,
+            urgent: false,
         }
     }
 
@@ -22605,6 +23083,68 @@ mod live {
             servers,
             Credential::Password(password.into()),
         )
+    }
+
+    /// A tag stays on its message once its mailbox is opened, also where the server's
+    /// search finds no keyword (iCloud), and a rename and a delete reach it.
+    #[test]
+    #[ignore]
+    fn live_a_tag_stays_once_its_mailbox_is_opened() {
+        let tag = format!("{}x{}", std::process::id(), line!());
+        tag_stays(&client(&format!("tags{tag}@example.org")), &tag);
+    }
+
+    fn tag_stays(c: &Client, tag: &str) {
+        let raw = format!(
+            "From: Shop <shop@example.org>\r\nTo: me@example.org\r\nSubject: Offers {tag}\r\n\
+             Date: Mon, 14 Sep 2020 10:00:00 +0000\r\nMessage-ID: <tag-{tag}@example.org>\r\n\r\n\
+             This week.\r\n"
+        );
+        let folder = c.create_label(&format!("Tags{tag}")).unwrap();
+        let was = Carried {
+            unread: false,
+            starred: false,
+            received_ms: None,
+        };
+        let row = c.import_message(raw.as_bytes(), &folder.id, &was).unwrap();
+        let thread = crate::mail::thread_of_row(&row).to_string();
+        c.threads_page(View::Inbox, None, 5, None).unwrap();
+        let made = c.create_tag(&format!("Waiting{tag}")).unwrap();
+        c.add_label(&thread, &made.id).unwrap();
+        let listed = |label: &str| -> Vec<String> {
+            let page = c.threads_page(View::Label(0), Some(label), 5, None);
+            page.unwrap().0.into_iter().map(|row| row.id).collect()
+        };
+        for _ in 0..2 {
+            assert_eq!(listed(&made.id), std::slice::from_ref(&thread));
+            assert!(listed(&folder.id).contains(&thread));
+        }
+        let found = |words: &str| -> Vec<String> {
+            let page = c.threads_page(View::Search, Some(words), 5, None);
+            page.unwrap().0.into_iter().map(|row| row.id).collect()
+        };
+        let one = std::slice::from_ref(&thread);
+        assert_eq!(found(&format!("label:waiting{tag}")), one);
+        assert_eq!(found(&format!("is:read label:waiting{tag}")), one);
+        assert!(found(&format!("is:unread label:waiting{tag}")).is_empty());
+        assert_eq!(
+            found(&format!(
+                "label:waiting{tag} OR from:nobody{tag}@example.org"
+            )),
+            one
+        );
+        assert!(!found(&format!("in:tags{tag} -label:waiting{tag}")).contains(&thread));
+        let count = c.search_count(&format!("label:waiting{tag}")).unwrap();
+        assert_eq!(count.map(|count| count.results), Some(1));
+        c.rename_label(&made.id, &format!("Later{tag}")).unwrap();
+        let later = c.labels().unwrap();
+        let later = later.iter().find(|l| l.name == format!("Later{tag}"));
+        let later = later.unwrap().id.clone();
+        assert_eq!(listed(&later), std::slice::from_ref(&thread));
+        assert!(listed(&made.id).is_empty());
+        c.delete_label(&later).unwrap();
+        assert!(listed(&later).is_empty());
+        c.delete_label(&folder.id).unwrap();
     }
 
     /// A message of one account put into a folder of another (`import_message`): it is

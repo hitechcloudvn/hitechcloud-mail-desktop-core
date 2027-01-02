@@ -1355,6 +1355,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_hitechcloud_mail_ffi_checksum_method_engine_save_template(
     ): Int
+    external fun uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_template_recipients(
+    ): Int
     external fun uniffi_hitechcloud_mail_ffi_checksum_method_engine_template_named(
     ): Int
     external fun uniffi_hitechcloud_mail_ffi_checksum_method_engine_templates(
@@ -1907,6 +1909,8 @@ internal object UniffiLib {
     external fun uniffi_hitechcloud_mail_ffi_fn_method_engine_restore_template(`ptr`: Long,`deleted`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_hitechcloud_mail_ffi_fn_method_engine_save_template(`ptr`: Long,`name`: RustBuffer.ByValue,`untitled`: RustBuffer.ByValue,`subject`: RustBuffer.ByValue,`html`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_hitechcloud_mail_ffi_fn_method_engine_set_template_recipients(`ptr`: Long,`templateId`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,`cc`: RustBuffer.ByValue,`bcc`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_hitechcloud_mail_ffi_fn_method_engine_template_named(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -2488,7 +2492,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_alias_signature() and 0xFFFF) != 43415) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply() and 0xFFFF) != 6639) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply() and 0xFFFF) != 3847) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply_many() and 0xFFFF) != 22745) {
@@ -2599,7 +2603,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_import_gmail_signature() and 0xFFFF) != 40792) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_keeps_tags() and 0xFFFF) != 46013) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_keeps_tags() and 0xFFFF) != 54803) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_kept_account_photo() and 0xFFFF) != 62090) {
@@ -3046,7 +3050,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_restore_template() and 0xFFFF) != 8716) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_save_template() and 0xFFFF) != 43497) {
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_save_template() and 0xFFFF) != 48000) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_template_recipients() and 0xFFFF) != 45017) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_hitechcloud_mail_ffi_checksum_method_engine_template_named() and 0xFFFF) != 1174) {
@@ -4743,7 +4750,8 @@ public interface EngineInterface {
      * Done, star, read and the like. Offline, it waits in the account's queue and is made
      * once the server can be reached (`catch_up`), as on the Mac. So does one on a thread
      * that has a change waiting already, also online: an Undo is made after what it undoes
-     * (`Queued`; call `catch_up`). Network.
+     * (`Queued`; call `catch_up`). The kept counts (`cached_counts`, `badge_count`) follow
+     * what the server took, and at once the Undo that waits of the last of those. Network.
      */
     fun `apply`(`accountId`: kotlin.String, `threadId`: kotlin.String, `action`: ThreadAction): ActionOutcome
     
@@ -5056,7 +5064,7 @@ public interface EngineInterface {
     
     /**
      * Whether the account keeps tags beside its folders (an IMAP server that keeps its own
-     * keywords; never Gmail, Proton Mail Bridge or an account that `folders_only`): its
+     * keywords, also one that is `folders_only`; never Gmail or Proton Mail Bridge): its
      * `labels` then include tags (`Label::tag`), added and removed with `relabel` and the
      * like without moving anything, and made with `create_tag`. Offer them as labels and
      * its folders in Move to. Opens the account; no network of its own (`false` until its
@@ -6255,9 +6263,16 @@ public interface EngineInterface {
     /**
      * Saves a message as a template: `html` is what the user wrote, without the signature
      * and the quote (`split_draft_html`). A template of that name is replaced, in its
-     * place. Without a name it is `untitled` (the app's "Untitled"). As it was kept. Disk.
+     * place, and keeps its recipients. Without a name it is `untitled` (the app's
+     * "Untitled"). As it was kept. Disk.
      */
     fun `saveTemplate`(`name`: kotlin.String, `untitled`: kotlin.String, `subject`: kotlin.String, `html`: kotlin.String): MailTemplate
+    
+    /**
+     * Chooses who a message the template is put into also goes to: in each field only what
+     * is an address, each once. As it was kept; `nil` when there is no such one. Disk.
+     */
+    fun `setTemplateRecipients`(`templateId`: kotlin.String, `to`: List<kotlin.String>, `cc`: List<kotlin.String>, `bcc`: List<kotlin.String>): MailTemplate?
     
     /**
      * Whether a template has the name (case and spaces aside), which `save_template` would
@@ -7344,7 +7359,8 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
      * Done, star, read and the like. Offline, it waits in the account's queue and is made
      * once the server can be reached (`catch_up`), as on the Mac. So does one on a thread
      * that has a change waiting already, also online: an Undo is made after what it undoes
-     * (`Queued`; call `catch_up`). Network.
+     * (`Queued`; call `catch_up`). The kept counts (`cached_counts`, `badge_count`) follow
+     * what the server took, and at once the Undo that waits of the last of those. Network.
      */
     @Throws(HiTechCloudMailException::class)override fun `apply`(`accountId`: kotlin.String, `threadId`: kotlin.String, `action`: ThreadAction): ActionOutcome {
             return FfiConverterTypeActionOutcome.lift(
@@ -8147,7 +8163,7 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     
     /**
      * Whether the account keeps tags beside its folders (an IMAP server that keeps its own
-     * keywords; never Gmail, Proton Mail Bridge or an account that `folders_only`): its
+     * keywords, also one that is `folders_only`; never Gmail or Proton Mail Bridge): its
      * `labels` then include tags (`Label::tag`), added and removed with `relabel` and the
      * like without moving anything, and made with `create_tag`. Offer them as labels and
      * its folders in Move to. Opens the account; no network of its own (`false` until its
@@ -11348,7 +11364,8 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     /**
      * Saves a message as a template: `html` is what the user wrote, without the signature
      * and the quote (`split_draft_html`). A template of that name is replaced, in its
-     * place. Without a name it is `untitled` (the app's "Untitled"). As it was kept. Disk.
+     * place, and keeps its recipients. Without a name it is `untitled` (the app's
+     * "Untitled"). As it was kept. Disk.
      */
     @Throws(TemplateException::class)override fun `saveTemplate`(`name`: kotlin.String, `untitled`: kotlin.String, `subject`: kotlin.String, `html`: kotlin.String): MailTemplate {
             return FfiConverterTypeMailTemplate.lift(
@@ -11361,6 +11378,28 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
         FfiConverterString.lower(`untitled`),
         FfiConverterString.lower(`subject`),
         FfiConverterString.lower(`html`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Chooses who a message the template is put into also goes to: in each field only what
+     * is an address, each once. As it was kept; `nil` when there is no such one. Disk.
+     */
+    @Throws(TemplateException::class)override fun `setTemplateRecipients`(`templateId`: kotlin.String, `to`: List<kotlin.String>, `cc`: List<kotlin.String>, `bcc`: List<kotlin.String>): MailTemplate? {
+            return FfiConverterOptionalTypeMailTemplate.lift(
+    callWithHandle {
+    uniffiRustCallWithError(TemplateException) { _status ->
+    UniffiLib.uniffi_hitechcloud_mail_ffi_fn_method_engine_set_template_recipients(
+        it,
+        
+        FfiConverterString.lower(`templateId`),
+        FfiConverterSequenceString.lower(`to`),
+        FfiConverterSequenceString.lower(`cc`),
+        FfiConverterSequenceString.lower(`bcc`),_status)
 }
     }
     )
@@ -14548,6 +14587,11 @@ data class DraftMessage (
      * neither.
      */
     var `protection`: MessageProtection? = null 
+    , 
+    /**
+     * Saved as of high importance, to send it so (`OutgoingMessage::urgent`).
+     */
+    var `urgent`: kotlin.Boolean = false 
     
 ){
     
@@ -14577,6 +14621,7 @@ public object FfiConverterTypeDraftMessage: FfiConverterRustBuffer<DraftMessage>
             FfiConverterOptionalTypeReplyRef.read(buf),
             FfiConverterOptionalTypePerson.read(buf),
             FfiConverterOptionalTypeMessageProtection.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -14593,7 +14638,8 @@ public object FfiConverterTypeDraftMessage: FfiConverterRustBuffer<DraftMessage>
             FfiConverterSequenceTypeAttachmentInfo.allocationSize(value.`attachments`) +
             FfiConverterOptionalTypeReplyRef.allocationSize(value.`reply`) +
             FfiConverterOptionalTypePerson.allocationSize(value.`from`) +
-            FfiConverterOptionalTypeMessageProtection.allocationSize(value.`protection`)
+            FfiConverterOptionalTypeMessageProtection.allocationSize(value.`protection`) +
+            FfiConverterBoolean.allocationSize(value.`urgent`)
     )
 
     override fun write(value: DraftMessage, buf: ByteBuffer) {
@@ -14610,6 +14656,7 @@ public object FfiConverterTypeDraftMessage: FfiConverterRustBuffer<DraftMessage>
             FfiConverterOptionalTypeReplyRef.write(value.`reply`, buf)
             FfiConverterOptionalTypePerson.write(value.`from`, buf)
             FfiConverterOptionalTypeMessageProtection.write(value.`protection`, buf)
+            FfiConverterBoolean.write(value.`urgent`, buf)
     }
 }
 
@@ -15828,7 +15875,8 @@ public object FfiConverterTypeMailServers: FfiConverterRustBuffer<MailServers> {
 
 /**
  * A message saved to start others from: its subject (may be empty) and its text, with its
- * formatting and pictures. Never its recipients, attachments, signature or quote.
+ * formatting and pictures. Never its attachments, signature or quote. Its recipients are
+ * only those chosen for it (`Engine::set_template_recipients`).
  */
 data class MailTemplate (
     var `id`: kotlin.String
@@ -15844,6 +15892,15 @@ data class MailTemplate (
      * Cleaned, as a signature is: it goes in the composer as it is.
      */
     var `html`: kotlin.String
+    , 
+    /**
+     * Who a message it is put into also goes to: add those it does not have yet.
+     */
+    var `to`: List<kotlin.String> = listOf() 
+    , 
+    var `cc`: List<kotlin.String> = listOf() 
+    , 
+    var `bcc`: List<kotlin.String> = listOf() 
     
 ){
     
@@ -15864,6 +15921,9 @@ public object FfiConverterTypeMailTemplate: FfiConverterRustBuffer<MailTemplate>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
         )
     }
 
@@ -15871,7 +15931,10 @@ public object FfiConverterTypeMailTemplate: FfiConverterRustBuffer<MailTemplate>
             FfiConverterString.allocationSize(value.`id`) +
             FfiConverterString.allocationSize(value.`name`) +
             FfiConverterString.allocationSize(value.`subject`) +
-            FfiConverterString.allocationSize(value.`html`)
+            FfiConverterString.allocationSize(value.`html`) +
+            FfiConverterSequenceString.allocationSize(value.`to`) +
+            FfiConverterSequenceString.allocationSize(value.`cc`) +
+            FfiConverterSequenceString.allocationSize(value.`bcc`)
     )
 
     override fun write(value: MailTemplate, buf: ByteBuffer) {
@@ -15879,6 +15942,9 @@ public object FfiConverterTypeMailTemplate: FfiConverterRustBuffer<MailTemplate>
             FfiConverterString.write(value.`name`, buf)
             FfiConverterString.write(value.`subject`, buf)
             FfiConverterString.write(value.`html`, buf)
+            FfiConverterSequenceString.write(value.`to`, buf)
+            FfiConverterSequenceString.write(value.`cc`, buf)
+            FfiConverterSequenceString.write(value.`bcc`, buf)
     }
 }
 
@@ -16538,6 +16604,11 @@ data class OutgoingMessage (
      * encrypted to the sender alone.
      */
     var `protection`: MessageProtection? = null 
+    , 
+    /**
+     * Of high importance, which the recipient's app marks.
+     */
+    var `urgent`: kotlin.Boolean = false 
     
 ){
     
@@ -16566,6 +16637,7 @@ public object FfiConverterTypeOutgoingMessage: FfiConverterRustBuffer<OutgoingMe
             FfiConverterOptionalTypePerson.read(buf),
             FfiConverterOptionalTypePerson.read(buf),
             FfiConverterOptionalTypeMessageProtection.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -16581,7 +16653,8 @@ public object FfiConverterTypeOutgoingMessage: FfiConverterRustBuffer<OutgoingMe
             FfiConverterOptionalTypeReplyRef.allocationSize(value.`reply`) +
             FfiConverterOptionalTypePerson.allocationSize(value.`from`) +
             FfiConverterOptionalTypePerson.allocationSize(value.`replyTo`) +
-            FfiConverterOptionalTypeMessageProtection.allocationSize(value.`protection`)
+            FfiConverterOptionalTypeMessageProtection.allocationSize(value.`protection`) +
+            FfiConverterBoolean.allocationSize(value.`urgent`)
     )
 
     override fun write(value: OutgoingMessage, buf: ByteBuffer) {
@@ -16597,6 +16670,7 @@ public object FfiConverterTypeOutgoingMessage: FfiConverterRustBuffer<OutgoingMe
             FfiConverterOptionalTypePerson.write(value.`from`, buf)
             FfiConverterOptionalTypePerson.write(value.`replyTo`, buf)
             FfiConverterOptionalTypeMessageProtection.write(value.`protection`, buf)
+            FfiConverterBoolean.write(value.`urgent`, buf)
     }
 }
 
@@ -18671,6 +18745,12 @@ data class TextSpan (
      * reads them): open those with `Engine::find_linked_message`, never in a browser.
      */
     var `link`: kotlin.String?
+    , 
+    /**
+     * A `tel:` or `sms:` link instead, as the email wrote it, without `*` or `#`: show the
+     * number and ask before opening it.
+     */
+    var `phone`: kotlin.String? = null 
     
 ){
     
@@ -18693,6 +18773,7 @@ public object FfiConverterTypeTextSpan: FfiConverterRustBuffer<TextSpan> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -18702,7 +18783,8 @@ public object FfiConverterTypeTextSpan: FfiConverterRustBuffer<TextSpan> {
             FfiConverterBoolean.allocationSize(value.`bold`) +
             FfiConverterBoolean.allocationSize(value.`italic`) +
             FfiConverterBoolean.allocationSize(value.`code`) +
-            FfiConverterOptionalString.allocationSize(value.`link`)
+            FfiConverterOptionalString.allocationSize(value.`link`) +
+            FfiConverterOptionalString.allocationSize(value.`phone`)
     )
 
     override fun write(value: TextSpan, buf: ByteBuffer) {
@@ -18712,6 +18794,7 @@ public object FfiConverterTypeTextSpan: FfiConverterRustBuffer<TextSpan> {
             FfiConverterBoolean.write(value.`italic`, buf)
             FfiConverterBoolean.write(value.`code`, buf)
             FfiConverterOptionalString.write(value.`link`, buf)
+            FfiConverterOptionalString.write(value.`phone`, buf)
     }
 }
 
@@ -18884,6 +18967,12 @@ data class ThreadRow (
      * for `Engine::sender_groups`. Empty for a row kept before it was.
      */
     var `writtenTo`: List<kotlin.String> = listOf() 
+    , 
+    /**
+     * The latest message's sender marked it as of high importance. False for a row kept
+     * before it was read.
+     */
+    var `urgent`: kotlin.Boolean = false 
     
 ){
     
@@ -18924,6 +19013,7 @@ public object FfiConverterTypeThreadRow: FfiConverterRustBuffer<ThreadRow> {
             FfiConverterOptionalString.read(buf),
             FfiConverterSequenceTypeRowCopy.read(buf),
             FfiConverterSequenceString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -18951,7 +19041,8 @@ public object FfiConverterTypeThreadRow: FfiConverterRustBuffer<ThreadRow> {
             FfiConverterOptionalString.allocationSize(value.`messageKey`) +
             FfiConverterOptionalString.allocationSize(value.`latestMessageId`) +
             FfiConverterSequenceTypeRowCopy.allocationSize(value.`copies`) +
-            FfiConverterSequenceString.allocationSize(value.`writtenTo`)
+            FfiConverterSequenceString.allocationSize(value.`writtenTo`) +
+            FfiConverterBoolean.allocationSize(value.`urgent`)
     )
 
     override fun write(value: ThreadRow, buf: ByteBuffer) {
@@ -18979,6 +19070,7 @@ public object FfiConverterTypeThreadRow: FfiConverterRustBuffer<ThreadRow> {
             FfiConverterOptionalString.write(value.`latestMessageId`, buf)
             FfiConverterSequenceTypeRowCopy.write(value.`copies`, buf)
             FfiConverterSequenceString.write(value.`writtenTo`, buf)
+            FfiConverterBoolean.write(value.`urgent`, buf)
     }
 }
 

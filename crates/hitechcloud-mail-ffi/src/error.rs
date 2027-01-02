@@ -238,10 +238,7 @@ impl From<anyhow::Error> for HiTechCloudMailError {
         if mail::is_gone(&error) || error.is::<mail::DraftGone>() {
             return HiTechCloudMailError::NotFound;
         }
-        if error
-            .chain()
-            .any(|cause| cause.is::<mail::RateLimited>() || cause.is::<mail::Busy>())
-        {
+        if mail::marked::<mail::RateLimited>(&error) || mail::marked::<mail::Busy>(&error) {
             return HiTechCloudMailError::Busy;
         }
         if error.is::<scheduled::BeingSent>() {
@@ -276,6 +273,12 @@ mod tests {
         let waited = anyhow::Error::from(mail::Busy).context("listing the inbox");
         assert!(matches!(
             HiTechCloudMailError::from(waited),
+            HiTechCloudMailError::Busy
+        ));
+        // And one said of another error, as over IMAP.
+        let ended = anyhow::anyhow!("BYE too many connections").context(mail::RateLimited);
+        assert!(matches!(
+            HiTechCloudMailError::from(ended),
             HiTechCloudMailError::Busy
         ));
         // Anything else stays as it was.

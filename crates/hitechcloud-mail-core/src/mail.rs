@@ -557,12 +557,20 @@ impl std::fmt::Display for AllMailHidden {
 
 impl std::error::Error for AllMailHidden {}
 
+/// Whether `error` is marked `M` (`Offline`, `RateLimited`, `Busy`), wherever the mark is:
+/// the error itself, what caused it, or said of another error (`context`), which only
+/// anyhow's own `is` finds.
+pub fn marked<M>(error: &anyhow::Error) -> bool
+where
+    M: std::error::Error + Send + Sync + 'static,
+{
+    error.is::<M>() || error.chain().any(|cause| cause.is::<M>())
+}
+
 /// Not made, and worth making again later by itself: the server could not be reached
 /// (`Offline`), said to slow down (`RateLimited`) or had no room for the request (`Busy`).
 pub fn retry_later(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|c| c.is::<Offline>() || c.is::<RateLimited>() || c.is::<Busy>())
+    marked::<Offline>(error) || marked::<RateLimited>(error) || marked::<Busy>(error)
 }
 
 /// One failure, given to each thread of a batch it ended (`Provider::change_many`): the
@@ -581,9 +589,9 @@ impl Errors {
     pub(crate) fn new(error: anyhow::Error) -> Self {
         Self {
             message: format!("{error:#}"),
-            offline: error.chain().any(|c| c.is::<Offline>()),
-            limited: error.chain().any(|c| c.is::<RateLimited>()),
-            busy: error.chain().any(|c| c.is::<Busy>()),
+            offline: marked::<Offline>(&error),
+            limited: marked::<RateLimited>(&error),
+            busy: marked::<Busy>(&error),
             first: Some(error),
         }
     }
@@ -852,6 +860,8 @@ pub struct Draft {
     pub reply: Option<ReplyTo>,
     /// The protection it was saved asking for (S/MIME or OpenPGP).
     pub protection: crate::smime::Protection,
+    /// Saved as of high importance (`Outgoing::urgent`).
+    pub urgent: bool,
 }
 
 impl From<&Draft> for Outgoing {
@@ -876,6 +886,7 @@ impl From<&Draft> for Outgoing {
             from: draft.from.clone(),
             reply_to: None,
             protection: draft.protection,
+            urgent: draft.urgent,
         }
     }
 }
@@ -997,6 +1008,28 @@ pub struct Outgoing {
     /// Signed and/or encrypted, with S/MIME or OpenPGP (`protection::seal`).
     #[serde(default)]
     pub protection: crate::smime::Protection,
+    /// Of high importance, which the recipient's app marks (`URGENT_HEADERS`).
+    #[serde(default)]
+    pub urgent: bool,
+}
+
+/// What a message of high importance says: Importance (RFC 2156), which Outlook reads and
+/// writes, and the older X-Priority, which other apps do.
+pub(crate) const URGENT_HEADERS: &str = "Importance: high\r\nX-Priority: 1\r\n";
+
+/// Whether a message's sender marked it as of high importance. `header` reads one of its
+/// headers, `None` when missing. Importance decides where it is written: some apps put
+/// "X-Priority: 1" beside "Importance: normal".
+pub(crate) fn urgent<'a>(header: impl Fn(&str) -> Option<&'a str>) -> bool {
+    let value = |name| header(name).map(str::trim).filter(|v| !v.is_empty());
+    match value("Importance") {
+        Some(importance) => importance.eq_ignore_ascii_case("high"),
+        // "1", "2 (High)".
+        None => value("X-Priority").is_some_and(|p| {
+            let digits = p.split(|c: char| !c.is_ascii_digit()).next();
+            matches!(digits, Some("1" | "2"))
+        }),
+    }
 }
 
 /// A file to attach, read into memory.
@@ -1558,6 +1591,9 @@ impl Outgoing {
                 "References: {}\r\n",
                 reply.references_header().join("\r\n ")
             ));
+        }
+        if self.urgent {
+            message.push_str(URGENT_HEADERS);
         }
         if draft && self.protection.any() {
             message.push_str(&format!(
@@ -2785,6 +2821,10 @@ pub struct Summary {
     /// as `has_attachments` is (Gmail: `filename:ics`).
     #[serde(default)]
     pub has_invite: Option<bool>,
+    /// Whether the latest message's sender marked it as of high importance (`urgent`). False
+    /// for rows kept before it was read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
     /// Who each message was from and to, for address suggestions (`contacts.rs`), which
     /// learn them as the row is fetched. Not kept with the row: what was learnt is kept.
     #[serde(skip)]
@@ -3541,6 +3581,16 @@ pub trait Provider: Send + Sync {
     /// - IMAP: a UID SEARCH for the Message-ID in the folder (not one marked as deleted),
     ///   each found read and compared, then APPEND with the flags and the date received, a
     ///   look for the one that came, and one at the folder so the index has it.
+    /// - JMAP: an `Email/query` of the mailbox for the Message-ID, and for the sender and
+    ///   subject (some servers do not search that header), each found with that Message-ID
+    ///   read and compared, then the blob uploaded and `Email/import` with `$seen`,
+    ///   `$flagged` and `receivedAt`, and a look at the one that came. A server that keeps
+    ///   one copy of a message (`alreadyExists`) has that one put in the mailbox too, out
+    ///   of Trash and Spam. A shared account's mailbox: `OtherMailbox`.
+    /// - Gmail: a search for the Message-ID (`rfc822msgid:`, not Spam or Trash), each found
+    ///   read and compared; the same message already kept gets the label, else
+    ///   `messages.insert` with the label, UNREAD and STARRED, dated by its Date header, in
+    ///   the thread of the message it answers. `label` is `INBOX` or a label's id.
     /// - Fails with `NoMessageId`, or `NotKept` when it is not in the folder afterwards.
     /// - Others: `NoImport`.
     fn import_message(&self, _raw: &[u8], _label: &str, _state: &Carried) -> Result<String> {
@@ -3691,7 +3741,8 @@ pub trait Provider: Send + Sync {
     fn create_label(&self, name: &str) -> Result<Label>;
     /// Whether the account keeps tags (`LabelKind::Tag`) beside its folders: an IMAP server
     /// that lets a client make its own keywords (INBOX's PERMANENTFLAGS has `\*`), and is
-    /// neither Gmail nor Proton Mail Bridge nor seen to keep each message in one folder.
+    /// neither Gmail nor Proton Mail Bridge. One that keeps each message in one folder
+    /// (`folders_only`) may too.
     /// `labels` then lists its tags after its folders, and a tag's id may be added or
     /// removed with `relabel` like a label's, without moving anything. Not blocking: what
     /// is known so far (`false` before the inbox was first opened).
@@ -4254,6 +4305,57 @@ mod references_tests {
 mod tests {
     use super::*;
 
+    /// `mark` as the error itself, below a context, and as the context of another error.
+    fn each_way<M>(mark: fn() -> M) -> [anyhow::Error; 3]
+    where
+        M: std::error::Error + Send + Sync + 'static,
+    {
+        [
+            anyhow::Error::new(mark()),
+            anyhow::Error::new(mark()).context("changing the thread"),
+            anyhow::anyhow!("connection reset")
+                .context(mark())
+                .context("changing the thread"),
+        ]
+    }
+
+    #[test]
+    fn what_is_worth_trying_later_is_told_wherever_the_mark_is() {
+        let all = [
+            each_way(|| Offline),
+            each_way(|| RateLimited),
+            each_way(|| Busy),
+        ];
+        for error in all.iter().flatten() {
+            assert!(retry_later(error), "{error:?}");
+        }
+        let refused = anyhow::anyhow!("NO").context("changing the thread");
+        assert!(!retry_later(&refused));
+        assert!(!retry_later(&refused.context(MayHaveArrived)));
+    }
+
+    #[test]
+    fn every_thread_of_a_batch_keeps_the_mark_of_what_ended_it() {
+        fn all_marked<M>(mark: fn() -> M)
+        where
+            M: std::error::Error + Send + Sync + 'static,
+        {
+            for error in each_way(mark) {
+                let mut errors = Errors::new(error);
+                for thread in 0..3 {
+                    let error = errors.next();
+                    assert!(error.is::<M>(), "thread {thread}: {error:?}");
+                    assert!(retry_later(&error), "thread {thread}: {error:?}");
+                }
+            }
+        }
+        all_marked(|| Offline);
+        all_marked(|| RateLimited);
+        all_marked(|| Busy);
+        let mut refused = Errors::new(anyhow::anyhow!("NO"));
+        assert!((0..3).all(|_| !retry_later(&refused.next())));
+    }
+
     #[test]
     fn a_draft_s_text_is_split_at_zoho_s_attribution() {
         let text = "Hello\n\n---- On Tue, 29 Dec 2026 09:27:14 +0100 Ana <ana@example.com> wrote ----\n\nWhy?";
@@ -4300,6 +4402,7 @@ mod tests {
                 html: None,
                 reply: None,
                 protection: Default::default(),
+                urgent: false,
             })
         };
         let files = kept_files(&outgoing, Some("draft"), download, draft).unwrap();
@@ -4517,6 +4620,56 @@ mod tests {
         )
         .unwrap();
         assert!(!text.contains("multipart/related"));
+    }
+
+    #[test]
+    fn high_importance_is_read_as_mail_apps_write_it() {
+        let read = |headers: &[(&str, &'static str)]| {
+            urgent(|name| headers.iter().find(|(n, _)| *n == name).map(|(_, v)| *v))
+        };
+        assert!(read(&[("Importance", "High")]));
+        assert!(read(&[("Importance", " high\r\n")]));
+        assert!(read(&[("X-Priority", "1")]));
+        assert!(read(&[("X-Priority", " 2 (High)")]));
+        assert!(!read(&[]));
+        assert!(!read(&[("Importance", "normal")]));
+        assert!(!read(&[("Importance", "low"), ("X-Priority", "5")]));
+        assert!(!read(&[("X-Priority", "3 (Normal)")]));
+        assert!(!read(&[("X-Priority", "10")]));
+        // Importance decides; an empty one says nothing.
+        assert!(!read(&[("Importance", "normal"), ("X-Priority", "1")]));
+        assert!(read(&[("Importance", ""), ("X-Priority", "1")]));
+    }
+
+    #[test]
+    fn a_message_of_high_importance_is_sent_and_saved_as_one() {
+        let keys = crate::smime::Keys::none();
+        let mail = |urgent| Outgoing {
+            to: "ben@example.com".into(),
+            subject: "Plan".into(),
+            body: "Today, please.".into(),
+            urgent,
+            ..Outgoing::default()
+        };
+        let text = |urgent, draft| {
+            let raw = mail(urgent).to_rfc822(draft, &[], &keys).unwrap();
+            String::from_utf8(raw).unwrap()
+        };
+        for draft in [false, true] {
+            let marked = text(true, draft);
+            assert!(marked.contains("\r\nImportance: high\r\nX-Priority: 1\r\n"));
+            assert!(crate::mime::headers(marked.as_bytes()).unwrap().urgent);
+            let plain = text(false, draft);
+            assert!(!plain.contains("Importance") && !plain.contains("X-Priority"));
+            assert!(!crate::mime::headers(plain.as_bytes()).unwrap().urgent);
+        }
+        // Opened again, a draft still is one, and is sent as one.
+        let draft = crate::mime::draft(text(true, true).as_bytes(), "d", "d", "", &keys).unwrap();
+        assert!(draft.urgent && Outgoing::from(&draft).urgent);
+        // One kept to be sent before this was: not marked.
+        let mut kept = serde_json::to_value(mail(true)).unwrap();
+        kept.as_object_mut().unwrap().remove("urgent");
+        assert!(!serde_json::from_value::<Outgoing>(kept).unwrap().urgent);
     }
 
     #[test]

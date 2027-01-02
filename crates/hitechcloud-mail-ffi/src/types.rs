@@ -514,6 +514,10 @@ pub struct ThreadRow {
     /// for `Engine::sender_groups`. Empty for a row kept before it was.
     #[uniffi(default = [])]
     pub written_to: Vec<String>,
+    /// The latest message's sender marked it as of high importance. False for a row kept
+    /// before it was read.
+    #[uniffi(default = false)]
+    pub urgent: bool,
 }
 
 /// What `attachment_facts` found of one row: files other than an invitation
@@ -649,6 +653,10 @@ pub struct TextSpan {
     /// Already limited to http, https, mailto and links to an email (`parse_message_link`
     /// reads them): open those with `Engine::find_linked_message`, never in a browser.
     pub link: Option<String>,
+    /// A `tel:` or `sms:` link instead, as the email wrote it, without `*` or `#`: show the
+    /// number and ask before opening it.
+    #[uniffi(default = None)]
+    pub phone: Option<String>,
 }
 
 /// A message's body as native blocks (the reader view), quoted history marked by depth.
@@ -867,6 +875,9 @@ pub struct OutgoingMessage {
     /// encrypted to the sender alone.
     #[uniffi(default = None)]
     pub protection: Option<crate::security::MessageProtection>,
+    /// Of high importance, which the recipient's app marks.
+    #[uniffi(default = false)]
+    pub urgent: bool,
 }
 
 /// How a wait for changes ended (`ChangeWatch::wait`).
@@ -951,6 +962,9 @@ pub struct DraftMessage {
     /// neither.
     #[uniffi(default = None)]
     pub protection: Option<crate::security::MessageProtection>,
+    /// Saved as of high importance, to send it so (`OutgoingMessage::urgent`).
+    #[uniffi(default = false)]
+    pub urgent: bool,
 }
 
 /// Where a draft is once saved (`save_draft`). Gmail gives a draft a new message at every
@@ -1699,6 +1713,7 @@ impl From<&listing::Row> for ThreadRow {
             authenticity: row.authenticity.into(),
             has_attachments: row.has_attachments,
             has_invite: row.has_invite,
+            urgent: row.urgent,
             draft: latest_is_draft(row),
             senders: row.cast.senders.iter().map(Person::from).collect(),
             recipients: row.cast.recipients.iter().map(Person::from).collect(),
@@ -1899,6 +1914,7 @@ impl From<&rich::Block> for TextBlock {
                     italic: span.italic,
                     code: span.code,
                     link: span.link.clone(),
+                    phone: span.phone.clone(),
                 })
                 .collect(),
         }
@@ -2066,6 +2082,7 @@ impl From<&OutgoingMessage> for mail::Outgoing {
                 address: to.address.clone(),
             }),
             protection: message.protection.map(Into::into).unwrap_or_default(),
+            urgent: message.urgent,
         }
     }
 }
@@ -2099,6 +2116,7 @@ impl From<&mail::Outgoing> for OutgoingMessage {
             protection: Some(message.protection)
                 .filter(|protection| protection.any())
                 .map(Into::into),
+            urgent: message.urgent,
         }
     }
 }
@@ -2125,6 +2143,7 @@ impl From<mail::Draft> for DraftMessage {
             protection: Some(draft.protection)
                 .filter(|protection| protection.any())
                 .map(Into::into),
+            urgent: draft.urgent,
         }
     }
 }

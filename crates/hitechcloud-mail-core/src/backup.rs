@@ -405,6 +405,10 @@ pub struct AccountBackup {
     /// order): the importing device keeps its own.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sidebar_labels: Vec<String>,
+    /// Its labels hidden from the sidebar, by id. Read only with `sidebar_labels`: a file
+    /// without an order (a phone's) leaves this one's.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_hidden_labels: Vec<String>,
     /// The Space it is in, by the file's id (`Backup::spaces`). None: the first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
@@ -655,6 +659,11 @@ fn labels_key(account: &str) -> String {
     format!("labels:{account}")
 }
 
+/// Where the desktop keeps the ids of an account's labels hidden from its sidebar.
+fn hidden_labels_key(account: &str) -> String {
+    format!("hidden:labels:{account}")
+}
+
 /// What an import does: which of the file's accounts are on this device, which it adds,
 /// and which it cannot.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -869,6 +878,11 @@ pub fn export_with(
                 sidebar_labels: settings
                     .sidebar_order
                     .get(&labels_key(id))
+                    .cloned()
+                    .unwrap_or_default(),
+                sidebar_hidden_labels: settings
+                    .sidebar_order
+                    .get(&hidden_labels_key(id))
                     .cloned()
                     .unwrap_or_default(),
                 space: settings
@@ -1204,6 +1218,8 @@ impl Backup {
             // A file without an order (a phone's, which keeps none) leaves this one's.
             if !account.sidebar_labels.is_empty() {
                 set_order(settings, &labels_key(id), Some(&account.sidebar_labels));
+                let hidden = &account.sidebar_hidden_labels;
+                set_order(settings, &hidden_labels_key(id), Some(hidden));
             }
             if account.default {
                 settings.default_account = Some(id.clone());
@@ -1228,11 +1244,18 @@ impl Backup {
                 &template.subject,
                 &template.html,
             );
+            if let Ok(id) = &saved {
+                read.set_template_recipients(id, &template.to, &template.cc, &template.bcc);
+            }
             let Some(read) = saved.ok().and(read.templates.pop()) else {
                 plan.skipped += 1;
                 continue;
             };
-            let same = |t: &Template| t.subject == read.subject && t.html == read.html;
+            let same = |t: &Template| {
+                t.subject == read.subject
+                    && t.html == read.html
+                    && (&t.to, &t.cc, &t.bcc) == (&read.to, &read.cc, &read.bcc)
+            };
             let mut name = read.name.clone();
             let mut number = 2;
             let there = loop {
@@ -1247,7 +1270,10 @@ impl Backup {
                 continue;
             }
             match settings.save_template(&name, "Untitled", &read.subject, &read.html) {
-                Ok(_) => plan.added += 1,
+                Ok(id) => {
+                    settings.set_template_recipients(&id, &read.to, &read.cc, &read.bcc);
+                    plan.added += 1;
+                }
                 // More, or larger together, than are kept.
                 Err(_) => plan.skipped += 1,
             }
@@ -1640,6 +1666,31 @@ mod tests {
     }
 
     #[test]
+    fn a_templates_recipients_come_back() {
+        let to = |address: &str| vec![address.to_string()];
+        let mut from = set_up();
+        let id = from
+            .save_template("Hi", "Untitled", "", "<p>x</p>")
+            .unwrap();
+        let (cc, bcc) = (to("ann@example.com"), to("log@example.com"));
+        from.set_template_recipients(&id, &to("sam@example.com"), &cc, &bcc);
+        let mut backup = Backup::read(&export(&from, BTreeMap::new()).unwrap()).unwrap();
+        // Edited by hand.
+        backup.templates[0].to.push("not one".into());
+        let mut into = set_up();
+        // The same text to nobody is another template.
+        into.save_template("Hi", "Untitled", "", "<p>x</p>")
+            .unwrap();
+        backup.apply(&mut into);
+        assert_eq!(templates(&into), [("Hi", "<p>x</p>"), ("Hi 2", "<p>x</p>")]);
+        let kept = &into.templates[1];
+        assert_eq!(kept.to, ["sam@example.com"]);
+        assert_eq!((&kept.cc, &kept.bcc), (&cc, &bcc));
+        backup.apply(&mut into);
+        assert_eq!(into.templates.len(), 2, "again: nothing more");
+    }
+
+    #[test]
     fn a_number_after_the_longest_name_fits() {
         let long = "n".repeat(crate::settings::MAX_TEMPLATE_NAME);
         let name = numbered(&long, 12);
@@ -1876,6 +1927,27 @@ mod tests {
             .insert("labels:p2".into(), vec!["Home".into(), "Travel".into()]);
         round_trip(&from, &mut into);
         assert_eq!(into.sidebar_order["labels:b1"], ["Home", "Travel"]);
+    }
+
+    #[test]
+    fn labels_hidden_from_the_sidebar_come_with_their_order() {
+        let mut into = set_up();
+        into.sidebar_order
+            .insert("hidden:labels:b1".into(), vec!["Work".into()]);
+        let mut from = Settings {
+            accounts: vec![account("p2", "bo@example.com")],
+            ..Settings::default()
+        };
+        from.sidebar_order
+            .insert("labels:p2".into(), vec!["Home".into(), "Notes".into()]);
+        from.sidebar_order
+            .insert("hidden:labels:p2".into(), vec!["Notes".into()]);
+        round_trip(&from, &mut into);
+        assert_eq!(into.sidebar_order["hidden:labels:b1"], ["Notes"]);
+        // A file with an order and none hidden shows them all here too.
+        from.sidebar_order.remove("hidden:labels:p2");
+        round_trip(&from, &mut into);
+        assert!(!into.sidebar_order.contains_key("hidden:labels:b1"));
     }
 
     #[test]

@@ -346,6 +346,7 @@ impl Fake {
             message_ids: Vec::new(),
             has_attachments: None,
             has_invite: None,
+            urgent: false,
             people: Vec::new(),
             shapes: Vec::new(),
         }
@@ -961,7 +962,8 @@ impl Provider for Fake {
             return Err(Busy.into());
         }
         if locked(&self.unreachable_threads).iter().any(|t| t == id) {
-            return Err(anyhow!(Offline).context("the server closed the connection"));
+            // Marked as an IMAP connection that drops is (`imap_mail`).
+            return Err(anyhow!("the server closed the connection").context(Offline));
         }
         if locked(&self.refused_threads).iter().any(|t| t == id) {
             return Err(anyhow!("the server refused the change"));
@@ -1012,6 +1014,7 @@ impl Provider for Fake {
             html: out.html,
             reply: out.reply,
             protection: out.protection,
+            urgent: out.urgent,
         })
     }
     /// Over a draft that is gone (sent or discarded) it fails with `DraftGone`, as Gmail's

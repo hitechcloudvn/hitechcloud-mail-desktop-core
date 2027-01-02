@@ -31,6 +31,8 @@ use crate::mailstore::MailStore;
 use crate::settings::{Alias, AliasSource};
 use crate::store::Store;
 
+mod import;
+
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -94,6 +96,13 @@ const KEYCHAIN_SERVICE: &str = "hitechcloudmail";
 const KEYCHAIN_USER: &str = "gmail-refresh-token";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The most a whole message is read up to (`Client::download` with `ORIGINAL`): Gmail's
+/// largest, 50 MB, grows by a third in base64.
+const MAX_RAW: u64 = 80 * 1024 * 1024;
+
+/// How long a whole message may take to come.
+const RAW_TIMEOUT: Duration = Duration::from_secs(180);
 /// The limit for a conversation or a message with its content, which can be large.
 const CONTENT_TIMEOUT: Duration = Duration::from_secs(40);
 /// The most read of a conversation in one answer, and of one message: a longer conversation
@@ -699,6 +708,13 @@ pub struct Client {
     /// The threads already checked, each at its number of messages (`checked_key`), so a
     /// thread the user put back is left there: kept in the account's store (`RECHECKED`).
     rechecked: Mutex<Vec<String>>,
+    /// Messages put here from another account (`import_message`), by id, until the change
+    /// feed names them: not new mail. Held while one is being put.
+    put: Mutex<HashSet<String>>,
+    /// The thread of each message put or found here by `import_message`, by Message-ID:
+    /// Gmail's search does not find a message at once, and the next of its conversation
+    /// is put right after it.
+    put_threads: Mutex<HashMap<String, String>>,
 }
 
 impl Client {
@@ -725,6 +741,8 @@ impl Client {
             contacts: std::sync::OnceLock::new(),
             recheck_on: std::sync::atomic::AtomicBool::new(false),
             rechecked: Mutex::default(),
+            put: Mutex::default(),
+            put_threads: Mutex::default(),
         }
     }
 
@@ -1442,6 +1460,8 @@ impl Client {
         #[serde(rename_all = "camelCase")]
         struct Ref {
             #[serde(default)]
+            id: String,
+            #[serde(default)]
             thread_id: String,
             #[serde(default)]
             label_ids: Vec<String>,
@@ -1474,6 +1494,10 @@ impl Client {
                     max_record_id = Some(max_record_id.map_or(id, |prev| prev.max(id)));
                 }
                 for added in &record.messages_added {
+                    // Put here from another account (`import_message`): not new mail.
+                    if self.put.lock().unwrap().remove(&added.message.id) {
+                        continue;
+                    }
                     let labels = &added.message.label_ids;
                     let has = |l: &str| labels.iter().any(|x| x == l);
                     // Any unread message landing in the inbox counts, including one you sent
@@ -2454,9 +2478,12 @@ impl Client {
             if !is_id(message_id) {
                 bail!("unexpected message id");
             }
-            let message: Raw = self.send(
+            // Larger than other answers: a message of Gmail's largest size, in base64.
+            let message: Raw = self.send_within(
                 http().get(&format!("{API}/messages/{message_id}?format=raw")),
                 None,
+                MAX_RAW,
+                RAW_TIMEOUT,
             )?;
             if message.raw.is_empty() {
                 bail!("Gmail gave no message.");
@@ -2956,6 +2983,7 @@ impl Client {
             protection: crate::protection::protection_of(
                 message.header(crate::protection::PROTECTION_HEADER),
             ),
+            urgent: message.urgent(),
         })
     }
 
@@ -3629,6 +3657,9 @@ impl Provider for Client {
     }
     fn fill_threads(&self) -> usize {
         50
+    }
+    fn import_message(&self, raw: &[u8], label: &str, state: &Carried) -> Result<String> {
+        Client::import_message(self, raw, label, state)
     }
     fn download(&self, message_id: &str, attachment_id: &str) -> Result<Vec<u8>> {
         Client::download(self, message_id, attachment_id)
@@ -4428,6 +4459,9 @@ const METADATA: &[(&str, &str)] = &[
     ("metadataHeaders", "X-MSYS-API"),
     ("metadataHeaders", "X-MarketoID"),
     ("metadataHeaders", "Reply-To"),
+    // What `mail::urgent` reads.
+    ("metadataHeaders", "Importance"),
+    ("metadataHeaders", "X-Priority"),
     (
         "fields",
         "id,messages(snippet,labelIds,internalDate,payload/headers)",
@@ -4822,6 +4856,7 @@ fn summary_of(thread: Thread, recipient: bool) -> Summary {
         // Not in the metadata: asked for a run of rows at a time (`Client::attachment_flags`).
         has_attachments: None,
         has_invite: None,
+        urgent: last.is_some_and(RawMessage::urgent),
         people: thread.messages.iter().map(met).collect(),
         shapes: thread.messages.iter().map(shape_of).collect(),
     }
@@ -5003,7 +5038,11 @@ fn search_query(query: Option<&str>) -> Result<String> {
     if query.is_empty() {
         bail!("Type something to search for.");
     }
-    Ok(query.gmail(crate::query::today(), crate::query::midnight))
+    let written = query.gmail(crate::query::today(), crate::query::midnight);
+    if written.len() > 4 * crate::query::MAX_LEN {
+        bail!("{}", crate::query::TOO_LONG);
+    }
+    Ok(written)
 }
 
 /// The search for the email with this Message-ID (`Client::find_message`): its thread's id
@@ -5221,6 +5260,12 @@ fn is_own_copy(label_ids: &[String]) -> bool {
 }
 
 impl RawMessage {
+    /// Of high importance (`mail::urgent`), when its headers were asked for (`METADATA`).
+    fn urgent(&self) -> bool {
+        let header = |name: &str| self.payload.as_ref().and_then(|part| part.header(name));
+        crate::mail::urgent(header)
+    }
+
     /// Whether it is signed or encrypted as a whole, with S/MIME or OpenPGP: told apart by
     /// its whole `Content-Type` (`protocol`), which `mimeType` leaves out.
     fn is_protected(&self) -> bool {
@@ -6092,7 +6137,18 @@ mod tests {
         // The same quota as a page of the list: 10 units.
         assert_eq!(crate::quota::cost_of("GET", request.url()), 10);
         assert!(count_request("   ").is_err());
-        assert!(count_request(&"a".repeat(501)).is_err());
+        assert!(count_request(&"a".repeat(crate::query::MAX_LEN + 1)).is_err());
+        // A bracket expansion that grows past 4 * MAX_LEN is refused before building a URL.
+        let side = |prefix: &str| {
+            (0..8)
+                .map(|i| format!("subject:{prefix}{i}{}", "x".repeat(90)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let wide = format!("({}) OR ({})", side("a"), side("b"));
+        assert!(wide.len() <= crate::query::MAX_LEN);
+        let error = search_query(Some(&wide)).unwrap_err();
+        assert!(error.to_string().contains("too long"), "{error}");
     }
 
     #[test]
@@ -6173,10 +6229,17 @@ mod tests {
         assert!(row.unread && !row.starred && row.message_count == 1);
         assert_eq!(row.senders, ["ana@example.com"]);
         assert_eq!(row.arrived_ms, Some(1_764_000_000_000));
+        assert!(!row.urgent);
+        let marked = metadata_json("a1", "Lunch").replace(
+            r#"{"name":"Subject""#,
+            r#"{"name":"Importance","value":"high"},{"name":"Subject""#,
+        );
+        assert!(summary_of(serde_json::from_str(&marked).unwrap(), false).urgent);
         // The path a batch asks for: the same query as `summary`, fields included.
         let path = metadata_path("a1");
         assert!(path.starts_with("/gmail/v1/users/me/threads/a1?format=metadata&"));
         assert!(path.contains("metadataHeaders=Authentication-Results"));
+        assert!(path.contains("metadataHeaders=Importance&metadataHeaders=X-Priority"));
         assert!(path.contains(
             "fields=id%2Cmessages%28snippet%2ClabelIds%2CinternalDate%2Cpayload%2Fheaders%29"
         ));
@@ -6757,6 +6820,7 @@ mod tests {
             message_ids: Vec::new(),
             has_attachments: None,
             has_invite: None,
+            urgent: false,
             people: Vec::new(),
             shapes: Vec::new(),
         };
@@ -6947,6 +7011,7 @@ mod tests {
             message_ids: Vec::new(),
             has_attachments: None,
             has_invite: None,
+            urgent: false,
             people: Vec::new(),
             shapes: Vec::new(),
         };

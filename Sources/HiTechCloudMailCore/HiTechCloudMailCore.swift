@@ -1491,7 +1491,8 @@ public protocol EngineProtocol: AnyObject, Sendable {
      * Done, star, read and the like. Offline, it waits in the account's queue and is made
      * once the server can be reached (`catch_up`), as on the Mac. So does one on a thread
      * that has a change waiting already, also online: an Undo is made after what it undoes
-     * (`Queued`; call `catch_up`). Network.
+     * (`Queued`; call `catch_up`). The kept counts (`cached_counts`, `badge_count`) follow
+     * what the server took, and at once the Undo that waits of the last of those. Network.
      */
     func apply(accountId: String, threadId: String, action: ThreadAction) throws  -> ActionOutcome
     
@@ -1804,7 +1805,7 @@ public protocol EngineProtocol: AnyObject, Sendable {
     
     /**
      * Whether the account keeps tags beside its folders (an IMAP server that keeps its own
-     * keywords; never Gmail, Proton Mail Bridge or an account that `folders_only`): its
+     * keywords, also one that is `folders_only`; never Gmail or Proton Mail Bridge): its
      * `labels` then include tags (`Label::tag`), added and removed with `relabel` and the
      * like without moving anything, and made with `create_tag`. Offer them as labels and
      * its folders in Move to. Opens the account; no network of its own (`false` until its
@@ -3003,9 +3004,16 @@ public protocol EngineProtocol: AnyObject, Sendable {
     /**
      * Saves a message as a template: `html` is what the user wrote, without the signature
      * and the quote (`split_draft_html`). A template of that name is replaced, in its
-     * place. Without a name it is `untitled` (the app's "Untitled"). As it was kept. Disk.
+     * place, and keeps its recipients. Without a name it is `untitled` (the app's
+     * "Untitled"). As it was kept. Disk.
      */
     func saveTemplate(name: String, untitled: String, subject: String, html: String) throws  -> MailTemplate
+    
+    /**
+     * Chooses who a message the template is put into also goes to: in each field only what
+     * is an address, each once. As it was kept; `nil` when there is no such one. Disk.
+     */
+    func setTemplateRecipients(templateId: String, to: [String], cc: [String], bcc: [String]) throws  -> MailTemplate?
     
     /**
      * Whether a template has the name (case and spaces aside), which `save_template` would
@@ -3840,7 +3848,8 @@ open func aliasSignature(accountId: String, address: String) -> AliasSignatureCh
      * Done, star, read and the like. Offline, it waits in the account's queue and is made
      * once the server can be reached (`catch_up`), as on the Mac. So does one on a thread
      * that has a change waiting already, also online: an Undo is made after what it undoes
-     * (`Queued`; call `catch_up`). Network.
+     * (`Queued`; call `catch_up`). The kept counts (`cached_counts`, `badge_count`) follow
+     * what the server took, and at once the Undo that waits of the last of those. Network.
      */
 open func apply(accountId: String, threadId: String, action: ThreadAction)throws  -> ActionOutcome  {
     return try  FfiConverterTypeActionOutcome_lift(try rustCallWithError(FfiConverterTypeHiTechCloudMailError_lift) {
@@ -4463,7 +4472,7 @@ open func importGmailSignature(accountId: String, address: String)throws  -> Str
     
     /**
      * Whether the account keeps tags beside its folders (an IMAP server that keeps its own
-     * keywords; never Gmail, Proton Mail Bridge or an account that `folders_only`): its
+     * keywords, also one that is `folders_only`; never Gmail or Proton Mail Bridge): its
      * `labels` then include tags (`Label::tag`), added and removed with `relabel` and the
      * like without moving anything, and made with `create_tag`. Offer them as labels and
      * its folders in Move to. Opens the account; no network of its own (`false` until its
@@ -6940,7 +6949,8 @@ open func restoreTemplate(deleted: DeletedTemplate)throws   {try rustCallWithErr
     /**
      * Saves a message as a template: `html` is what the user wrote, without the signature
      * and the quote (`split_draft_html`). A template of that name is replaced, in its
-     * place. Without a name it is `untitled` (the app's "Untitled"). As it was kept. Disk.
+     * place, and keeps its recipients. Without a name it is `untitled` (the app's
+     * "Untitled"). As it was kept. Disk.
      */
 open func saveTemplate(name: String, untitled: String, subject: String, html: String)throws  -> MailTemplate  {
     return try  FfiConverterTypeMailTemplate_lift(try rustCallWithError(FfiConverterTypeTemplateError_lift) {
@@ -6951,6 +6961,23 @@ open func saveTemplate(name: String, untitled: String, subject: String, html: St
         FfiConverterString.lower(untitled),
         FfiConverterString.lower(subject),
         FfiConverterString.lower(html),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Chooses who a message the template is put into also goes to: in each field only what
+     * is an address, each once. As it was kept; `nil` when there is no such one. Disk.
+     */
+open func setTemplateRecipients(templateId: String, to: [String], cc: [String], bcc: [String])throws  -> MailTemplate?  {
+    return try  FfiConverterOptionTypeMailTemplate.lift(try rustCallWithError(FfiConverterTypeTemplateError_lift) {
+        uniffiCallStatus in
+    uniffi_hitechcloud_mail_ffi_fn_method_engine_set_template_recipients(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(templateId),
+        FfiConverterSequenceString.lower(to),
+        FfiConverterSequenceString.lower(cc),
+        FfiConverterSequenceString.lower(bcc),uniffiCallStatus
     )
 })
 }
@@ -9821,6 +9848,10 @@ public struct DraftMessage: Equatable, Hashable {
      * neither.
      */
     public var protection: MessageProtection?
+    /**
+     * Saved as of high importance, to send it so (`OutgoingMessage::urgent`).
+     */
+    public var urgent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -9844,7 +9875,10 @@ public struct DraftMessage: Equatable, Hashable {
         /**
          * The signing and encryption it was saved asking for, to send it with; `None` for
          * neither.
-         */protection: MessageProtection? = nil) {
+         */protection: MessageProtection? = nil, 
+        /**
+         * Saved as of high importance, to send it so (`OutgoingMessage::urgent`).
+         */urgent: Bool = false) {
         self.id = id
         self.threadId = threadId
         self.to = to
@@ -9858,6 +9892,7 @@ public struct DraftMessage: Equatable, Hashable {
         self.reply = reply
         self.from = from
         self.protection = protection
+        self.urgent = urgent
     }
 
     
@@ -9888,7 +9923,8 @@ public struct FfiConverterTypeDraftMessage: FfiConverterRustBuffer {
                 attachments: FfiConverterSequenceTypeAttachmentInfo.read(from: &buf), 
                 reply: FfiConverterOptionTypeReplyRef.read(from: &buf), 
                 from: FfiConverterOptionTypePerson.read(from: &buf), 
-                protection: FfiConverterOptionTypeMessageProtection.read(from: &buf)
+                protection: FfiConverterOptionTypeMessageProtection.read(from: &buf), 
+                urgent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -9906,6 +9942,7 @@ public struct FfiConverterTypeDraftMessage: FfiConverterRustBuffer {
         FfiConverterOptionTypeReplyRef.write(value.reply, into: &buf)
         FfiConverterOptionTypePerson.write(value.from, into: &buf)
         FfiConverterOptionTypeMessageProtection.write(value.protection, into: &buf)
+        FfiConverterBool.write(value.urgent, into: &buf)
     }
 }
 
@@ -11567,7 +11604,8 @@ public func FfiConverterTypeMailServers_lift(_ buf: RustBuffer) throws -> MailSe
 
 /**
  * A message saved to start others from: its subject (may be empty) and its text, with its
- * formatting and pictures. Never its recipients, attachments, signature or quote.
+ * formatting and pictures. Never its attachments, signature or quote. Its recipients are
+ * only those chosen for it (`Engine::set_template_recipients`).
  */
 public struct MailTemplate: Equatable, Hashable {
     public var id: String
@@ -11580,6 +11618,12 @@ public struct MailTemplate: Equatable, Hashable {
      * Cleaned, as a signature is: it goes in the composer as it is.
      */
     public var html: String
+    /**
+     * Who a message it is put into also goes to: add those it does not have yet.
+     */
+    public var to: [String]
+    public var cc: [String]
+    public var bcc: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11589,11 +11633,17 @@ public struct MailTemplate: Equatable, Hashable {
          */name: String, subject: String, 
         /**
          * Cleaned, as a signature is: it goes in the composer as it is.
-         */html: String) {
+         */html: String, 
+        /**
+         * Who a message it is put into also goes to: add those it does not have yet.
+         */to: [String] = [], cc: [String] = [], bcc: [String] = []) {
         self.id = id
         self.name = name
         self.subject = subject
         self.html = html
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
     }
 
     
@@ -11615,7 +11665,10 @@ public struct FfiConverterTypeMailTemplate: FfiConverterRustBuffer {
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
                 subject: FfiConverterString.read(from: &buf), 
-                html: FfiConverterString.read(from: &buf)
+                html: FfiConverterString.read(from: &buf), 
+                to: FfiConverterSequenceString.read(from: &buf), 
+                cc: FfiConverterSequenceString.read(from: &buf), 
+                bcc: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -11624,6 +11677,9 @@ public struct FfiConverterTypeMailTemplate: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterString.write(value.subject, into: &buf)
         FfiConverterString.write(value.html, into: &buf)
+        FfiConverterSequenceString.write(value.to, into: &buf)
+        FfiConverterSequenceString.write(value.cc, into: &buf)
+        FfiConverterSequenceString.write(value.bcc, into: &buf)
     }
 }
 
@@ -12510,6 +12566,10 @@ public struct OutgoingMessage: Equatable, Hashable {
      * encrypted to the sender alone.
      */
     public var protection: MessageProtection?
+    /**
+     * Of high importance, which the recipient's app marks.
+     */
+    public var urgent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -12534,7 +12594,10 @@ public struct OutgoingMessage: Equatable, Hashable {
          * which the account can, and its default). `None`: neither. Sending refuses what
          * cannot be done (`HiTechCloudMailError::Protection`); a draft asking to be encrypted is saved
          * encrypted to the sender alone.
-         */protection: MessageProtection? = nil) {
+         */protection: MessageProtection? = nil, 
+        /**
+         * Of high importance, which the recipient's app marks.
+         */urgent: Bool = false) {
         self.to = to
         self.cc = cc
         self.bcc = bcc
@@ -12547,6 +12610,7 @@ public struct OutgoingMessage: Equatable, Hashable {
         self.from = from
         self.replyTo = replyTo
         self.protection = protection
+        self.urgent = urgent
     }
 
     
@@ -12576,7 +12640,8 @@ public struct FfiConverterTypeOutgoingMessage: FfiConverterRustBuffer {
                 reply: FfiConverterOptionTypeReplyRef.read(from: &buf), 
                 from: FfiConverterOptionTypePerson.read(from: &buf), 
                 replyTo: FfiConverterOptionTypePerson.read(from: &buf), 
-                protection: FfiConverterOptionTypeMessageProtection.read(from: &buf)
+                protection: FfiConverterOptionTypeMessageProtection.read(from: &buf), 
+                urgent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -12593,6 +12658,7 @@ public struct FfiConverterTypeOutgoingMessage: FfiConverterRustBuffer {
         FfiConverterOptionTypePerson.write(value.from, into: &buf)
         FfiConverterOptionTypePerson.write(value.replyTo, into: &buf)
         FfiConverterOptionTypeMessageProtection.write(value.protection, into: &buf)
+        FfiConverterBool.write(value.urgent, into: &buf)
     }
 }
 
@@ -15430,6 +15496,11 @@ public struct TextSpan: Equatable, Hashable {
      * reads them): open those with `Engine::find_linked_message`, never in a browser.
      */
     public var link: String?
+    /**
+     * A `tel:` or `sms:` link instead, as the email wrote it, without `*` or `#`: show the
+     * number and ask before opening it.
+     */
+    public var phone: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15437,13 +15508,18 @@ public struct TextSpan: Equatable, Hashable {
         /**
          * Already limited to http, https, mailto and links to an email (`parse_message_link`
          * reads them): open those with `Engine::find_linked_message`, never in a browser.
-         */link: String?) {
+         */link: String?, 
+        /**
+         * A `tel:` or `sms:` link instead, as the email wrote it, without `*` or `#`: show the
+         * number and ask before opening it.
+         */phone: String? = nil) {
         self.start = start
         self.end = end
         self.bold = bold
         self.italic = italic
         self.code = code
         self.link = link
+        self.phone = phone
     }
 
     
@@ -15467,7 +15543,8 @@ public struct FfiConverterTypeTextSpan: FfiConverterRustBuffer {
                 bold: FfiConverterBool.read(from: &buf), 
                 italic: FfiConverterBool.read(from: &buf), 
                 code: FfiConverterBool.read(from: &buf), 
-                link: FfiConverterOptionString.read(from: &buf)
+                link: FfiConverterOptionString.read(from: &buf), 
+                phone: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -15478,6 +15555,7 @@ public struct FfiConverterTypeTextSpan: FfiConverterRustBuffer {
         FfiConverterBool.write(value.italic, into: &buf)
         FfiConverterBool.write(value.code, into: &buf)
         FfiConverterOptionString.write(value.link, into: &buf)
+        FfiConverterOptionString.write(value.phone, into: &buf)
     }
 }
 
@@ -15665,6 +15743,11 @@ public struct ThreadRow: Equatable, Hashable {
      * for `Engine::sender_groups`. Empty for a row kept before it was.
      */
     public var writtenTo: [String]
+    /**
+     * The latest message's sender marked it as of high importance. False for a row kept
+     * before it was read.
+     */
+    public var urgent: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -15738,7 +15821,11 @@ public struct ThreadRow: Equatable, Hashable {
         /**
          * The address of everyone any of its messages was written to (To and Cc), at most 10,
          * for `Engine::sender_groups`. Empty for a row kept before it was.
-         */writtenTo: [String] = []) {
+         */writtenTo: [String] = [], 
+        /**
+         * The latest message's sender marked it as of high importance. False for a row kept
+         * before it was read.
+         */urgent: Bool = false) {
         self.id = id
         self.accountId = accountId
         self.sender = sender
@@ -15763,6 +15850,7 @@ public struct ThreadRow: Equatable, Hashable {
         self.latestMessageId = latestMessageId
         self.copies = copies
         self.writtenTo = writtenTo
+        self.urgent = urgent
     }
 
     
@@ -15804,7 +15892,8 @@ public struct FfiConverterTypeThreadRow: FfiConverterRustBuffer {
                 messageKey: FfiConverterOptionString.read(from: &buf), 
                 latestMessageId: FfiConverterOptionString.read(from: &buf), 
                 copies: FfiConverterSequenceTypeRowCopy.read(from: &buf), 
-                writtenTo: FfiConverterSequenceString.read(from: &buf)
+                writtenTo: FfiConverterSequenceString.read(from: &buf), 
+                urgent: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -15833,6 +15922,7 @@ public struct FfiConverterTypeThreadRow: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.latestMessageId, into: &buf)
         FfiConverterSequenceTypeRowCopy.write(value.copies, into: &buf)
         FfiConverterSequenceString.write(value.writtenTo, into: &buf)
+        FfiConverterBool.write(value.urgent, into: &buf)
     }
 }
 
@@ -25133,7 +25223,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_alias_signature() != 43415) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply() != 6639) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply() != 3847) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_apply_many() != 22745) {
@@ -25244,7 +25334,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_import_gmail_signature() != 40792) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_keeps_tags() != 46013) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_keeps_tags() != 54803) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_kept_account_photo() != 62090) {
@@ -25691,7 +25781,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_restore_template() != 8716) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_save_template() != 43497) {
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_save_template() != 48000) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_set_template_recipients() != 45017) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_hitechcloud_mail_ffi_checksum_method_engine_template_named() != 1174) {
