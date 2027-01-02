@@ -47,6 +47,7 @@ use crate::store::Store;
 
 mod discover;
 mod events;
+mod import;
 mod list;
 mod mapping;
 mod read;
@@ -693,6 +694,8 @@ pub(crate) struct Email {
     pub(crate) message_id: Option<String>,
     /// What its headers say it is (`sorting::shape`): plain when they were not asked for.
     pub(crate) shape: crate::sorting::Shape,
+    /// Of high importance (`mail::urgent`): not when its headers were not asked for.
+    pub(crate) urgent: bool,
 }
 
 /// What a list row needs of each message.
@@ -736,6 +739,9 @@ pub(crate) const ROW: &[&str] = &[
     "header:X-MSYS-API",
     "header:X-MarketoID",
     "header:Reply-To",
+    // What `mail::urgent` reads.
+    "header:Importance",
+    "header:X-Priority",
 ];
 
 /// `Email/get`'s arguments `args` asking for `properties`, and of the parts they read only
@@ -883,6 +889,9 @@ impl Email {
                     .and_then(Value::as_str)
                     .unwrap_or_default(),
             ),
+            urgent: crate::mail::urgent(|name| {
+                value.get(format!("header:{name}")).and_then(Value::as_str)
+            }),
             message_id: value
                 .get("messageId")
                 .and_then(Value::as_array)
@@ -1098,6 +1107,9 @@ pub struct Client {
     senders: Mutex<HashMap<String, HashSet<String>>>,
     /// Threads sorted anew since the last look at what changed, told with it (`history`).
     told: Mutex<Vec<String>>,
+    /// Messages being put here from another account, by Message-ID, and those just put
+    /// here, by id, until the change feed names them: not new mail (`import`).
+    putting: Mutex<HashSet<String>>,
 }
 
 impl Drop for Client {
@@ -1142,6 +1154,7 @@ impl Client {
             split: std::sync::atomic::AtomicBool::new(false),
             senders: Mutex::default(),
             told: Mutex::default(),
+            putting: Mutex::default(),
         }
     }
 
@@ -1553,6 +1566,17 @@ impl Provider for Client {
         }
         crate::mime::attachment(&raw.0, attachment_id, &self.keys())
             .ok_or_else(|| anyhow!("That attachment is not in the message any more."))
+    }
+
+    /// Into one of the account's own mailboxes (`Client::import`); a shared account's
+    /// refuses with `OtherMailbox`.
+    fn import_message(
+        &self,
+        raw: &[u8],
+        label: &str,
+        state: &crate::mail::Carried,
+    ) -> Result<String> {
+        self.import(raw, label, state)
     }
 
     /// As labels added and removed (`write::labels_of`): in a shared account, its own

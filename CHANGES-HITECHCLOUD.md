@@ -39,6 +39,11 @@ Rebranded as HiTechCloud Mail. The engine's behaviour is upstream's; only names 
 
 1. Merged upstream core up to `v0.1.144` (commit `c44fe27`, 2026-12-30): a message from one account can be put into a folder of another.
 
+## 2027-01-02: merged upstream 0.1.149
+
+1. Merged upstream core up to `v0.1.149` (commit `4501537`, 2027-01-01): a search of the kept mail finds near words and is quicker in large mailboxes, templates keep recipients, tags work on Zoho and stay on iCloud, JMAP and Gmail accounts take mail from another account, and the Linux keyring may restart.
+2. Took these pull requests, still open upstream: #471, #472, #474, #475, #484, #486, #492 and #494 (with #488). When upstream merges them, its version wins.
+
 ## Keeping up with upstream
 
 ```sh
